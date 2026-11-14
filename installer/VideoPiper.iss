@@ -40,6 +40,16 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
 
+; Version metadata embedded in the Setup exe (smart-screen/AV heuristics read these)
+VersionInfoVersion={#MyAppVersion}
+VersionInfoTextVersion={#MyAppVersion}
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductName={#MyAppName}
+VersionInfoProductTextVersion={#MyAppVersion}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} Setup
+VersionInfoCopyright=MIT Licensed
+
 ; Installation paths
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}

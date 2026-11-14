@@ -28,6 +28,20 @@ Flags:
     --regenerate-icon   Regenerate installer/app.ico from app-icon.png
     --install-iscc      If ISCC is not found, try `winget install JRSoftware.InnoSetup`
 
+Code signing (Authenticode): without a signature, Windows SmartScreen shows
+"Windows protected your PC" for the Setup exe and any downloaded exe. Provide a
+PFX certificate to sign the app exe (before packaging) and the Setup exe
+(after ISCC). Configuration, in order of precedence:
+
+    --sign-pfx PATH            ...or env VPP_SIGN_PFX (required to enable signing)
+    --sign-password SECRET     ...or env VPP_SIGN_PFX_PASSWORD
+    --sign-timestamp-url URL   ...or env VPP_SIGN_TIMESTAMP_URL
+                               (default: http://timestamp.digicert.com)
+
+A self-signed PFX only proves the pipeline locally; a *trusted* certificate
+(commercial OV/EV, or Azure Trusted Signing) is required to actually remove
+the SmartScreen warning for other machines.
+
 Publish freshness: the standalone bundle is republished automatically when
 `VideoPiper.exe` is missing, `--publish` is given, or any C#/XAML source file
 is newer than the published exe (prevents packaging a stale build).
@@ -53,6 +67,8 @@ SETUP_BASENAME = "VideoPiper-Setup"
 ZIP_BASENAME = "VideoPiper"
 
 SOURCE_EXTS = {".cs", ".xaml", ".csproj", ".props"}
+
+DEFAULT_TIMESTAMP_URL = "http://timestamp.digicert.com"
 
 
 def find_repo_root() -> Path:
@@ -195,6 +211,63 @@ def ensure_icon(repo_root: Path, force: bool = False) -> Path:
     return ico
 
 
+def find_signtool() -> str | None:
+    found = shutil.which("signtool")
+    if found:
+        return found
+    kits_root = Path(os.environ.get("ProgramFiles(x86)", "")) / "Windows Kits" / "10" / "bin"
+    if kits_root.is_dir():
+        versions = sorted((d.name for d in kits_root.iterdir() if d.name[0].isdigit()),
+                          reverse=True)
+        for ver in versions:
+            for arch in ("x64", "x86", ""):
+                cand = kits_root / ver / arch / "signtool.exe"
+                if cand.is_file():
+                    return str(cand)
+        for arch in ("x64", "x86"):
+            cand = kits_root / arch / "signtool.exe"
+            if cand.is_file():
+                return str(cand)
+    ack = Path(os.environ.get("ProgramFiles(x86)", "")) / "Windows Kits" / "10" \
+        / "App Certification Kit" / "signtool.exe"
+    if ack.is_file():
+        return str(ack)
+    return None
+
+
+def resolve_signing(args: argparse.Namespace) -> dict | None:
+    """Return signing config from CLI flags/env, or None when signing is disabled."""
+    pfx = args.sign_pfx or os.environ.get("VPP_SIGN_PFX")
+    if not pfx:
+        return None
+    pfx_path = Path(pfx)
+    if not pfx_path.is_file():
+        raise SystemExit(f"Error: signing certificate not found: {pfx_path}")
+    password = args.sign_password or os.environ.get("VPP_SIGN_PFX_PASSWORD") or ""
+    timestamp = args.sign_timestamp_url \
+        or os.environ.get("VPP_SIGN_TIMESTAMP_URL") or DEFAULT_TIMESTAMP_URL
+    return {"pfx": str(pfx_path), "password": password, "timestamp": timestamp}
+
+
+def sign_files(signtool: str, config: dict, paths: list[Path], label: str) -> None:
+    """Authenticode-sign the given files in place (SHA-256 digest + RFC 3161 timestamp)."""
+    targets = [p for p in paths if p.is_file()]
+    if not targets:
+        raise SystemExit(f"Error: nothing to sign for {label}: paths missing on disk.")
+    cmd = [
+        signtool, "sign",
+        "/fd", "SHA256",
+        "/tr", config["timestamp"], "/td", "SHA256",
+        "/f", config["pfx"],
+    ]
+    if config["password"]:
+        cmd += ["/p", config["password"]]
+    cmd += [str(p) for p in targets]
+    print(f"\nSigning ({label}): {[p.name for p in targets]}")
+    print("$ signtool sign /fd SHA256 /tr <timestamp> /f <pfx> ...", file=sys.stderr)
+    subprocess.run(cmd, check=True)
+
+
 def build_portable_zip(publish_dir: Path, output_dir: Path, version: str) -> Path:
     """Pack publish directory + install.py into a portable distribution ZIP."""
     zip_path = output_dir / f"{ZIP_BASENAME}-{version}-win-x64-portable.zip"
@@ -282,6 +355,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="Regenerate installer/app.ico from app-icon.png (needs uv).")
     parser.add_argument("--install-iscc", action="store_true",
                         help="Try `winget install JRSoftware.InnoSetup` if ISCC is not found.")
+    parser.add_argument("--sign-pfx", help="PFX code-signing certificate (or env VPP_SIGN_PFX).")
+    parser.add_argument("--sign-password", help="PFX password (or env VPP_SIGN_PFX_PASSWORD).")
+    parser.add_argument("--sign-timestamp-url", default=None,
+                        help=f"RFC 3161 timestamp server (default: {DEFAULT_TIMESTAMP_URL}).")
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
     if args.zip_only and args.setup_only:
@@ -303,14 +380,34 @@ def main(argv: list[str] | None = None) -> int:
     if not args.zip_only:
         ensure_icon(repo_root, force=args.regenerate_icon)
 
+    signing = resolve_signing(args)
+    if signing:
+        signtool = find_signtool()
+        if not signtool:
+            raise SystemExit(
+                "Error: signing requested but signtool.exe not found.\n"
+                "       Install the Windows SDK or set PATH to include it."
+            )
+        print(f"[OK] Code signing enabled ({signtool})")
+    else:
+        print("[--] No code signing configured (VPP_SIGN_PFX unset) — "
+              "Windows SmartScreen will warn 'Windows protected your PC' "
+              "for unsigned downloads.")
+
     results: list[Path] = []
+
+    if signing:
+        sign_files(signtool, signing, [publish_dir / APP_EXE], "app exe (pre-package)")
 
     if not args.setup_only:
         results.append(build_portable_zip(publish_dir, output_dir, args.app_version))
 
     if not args.zip_only:
-        results.append(build_inno_setup(repo_root, publish_dir, output_dir, args.app_version,
-                                        auto_install=args.install_iscc))
+        setup_exe = build_inno_setup(repo_root, publish_dir, output_dir, args.app_version,
+                                     auto_install=args.install_iscc)
+        if signing:
+            sign_files(signtool, signing, [setup_exe], "Setup exe (post-build)")
+        results.append(setup_exe)
 
     print("\n=========================================")
     print("  Build Summary")
