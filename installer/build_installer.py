@@ -62,7 +62,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = "Video Piper"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 APP_EXE = "VideoPiper.exe"
 WINDOWS_TFM = "net10.0-windows10.0.26100"
 SETUP_BASENAME = "VideoPiper-Setup"
