@@ -1,10 +1,34 @@
 param(
-    [string]$PublishDir = "D:\projects\github\Video-Piper\video-piper\publish",
-    [string]$WixDir = "C:\Users\micke\tools\wix311",
-    [string]$OutDir = "D:\projects\github\Video-Piper\installer\output"
+    [string]$PublishDir = "",
+    [string]$WixDir = "",
+    [string]$OutDir = "",
+    [string]$Version = "1.0.0"
 )
 $ErrorActionPreference = "Stop"
 $m = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+# Repo-relative defaults so the script works from any checkout
+if (-not $PublishDir) { $PublishDir = Join-Path (Split-Path -Parent $m) "..\video-piper\publish" }
+if (-not $OutDir) { $OutDir = Join-Path $m "..\output" }
+
+function Resolve-WixDir {
+    if ($WixDir) { return $WixDir }
+    if ($env:VPP_WIX_DIR) { return $env:VPP_WIX_DIR }
+    $onPath = Get-Command heat.exe -ErrorAction SilentlyContinue
+    if ($onPath) { return (Split-Path -Parent $onPath.Source) }
+    $candidates = @(
+        "$env:ProgramFiles(x86)\WiX Toolset v3.11\bin",
+        "$env:ProgramFiles\WiX Toolset v3.11\bin",
+        "$env:LOCALAPPDATA\tools\wix311",
+        "$HOME\tools\wix311"
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path (Join-Path $c "candle.exe"))) { return $c }
+    }
+    throw "WiX 3.11 toolchain not found. Set -WixDir or VPP_WIX_DIR to the folder containing candle.exe/heat.exe/light.exe."
+}
+$WixDir = Resolve-WixDir
+Write-Output "WiX toolchain: $WixDir"
 
 # 1) heat the publish dir (fragments)
 $heat = Join-Path $m "VideoPiper_heat.wxs"
@@ -54,11 +78,11 @@ Set-Content -Path $finalPath -Value $final -Encoding UTF8
 
 # 6) candle (PUBLISH resolved at compile time => self-contained MSI)
 Write-Output "candle ..."
-& (Join-Path $WixDir "candle.exe") -arch x64 -dPUBLISH="$PublishDir" -out (Join-Path $m "VideoPiper_final.wixobj") $finalPath
+& (Join-Path $WixDir "candle.exe") -arch x64 -dPUBLISH="$PublishDir" -dVPVERSION="$Version" -out (Join-Path $m "VideoPiper_final.wixobj") $finalPath
 if ($LASTEXITCODE -ne 0) { throw "candle failed ($LASTEXITCODE)" }
 
 # 7) light
-$msi = Join-Path $OutDir "VideoPiper-1.0.0-win-x64.msi"
+$msi = Join-Path $OutDir "VideoPiper-$Version-win-x64.msi"
 if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory $OutDir | Out-Null }
 Write-Output "light -> $msi"
 # NOTE: light 3.x has no -arch (the arch comes from candle's wixobj) and no -nolog.

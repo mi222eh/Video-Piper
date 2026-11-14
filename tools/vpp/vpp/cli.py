@@ -1,4 +1,7 @@
 """Command-line project manager for Video-Piper.
+    if getattr(args, "msi", False):
+        cmd.append("--msi")
+    p_inst.add_argument("--msi", action="store_true", help="Also build the WiX per-user MSI.")
 
 Wraps the .NET build/run/publish workflow so contributors don't have to remember
 Uno's conditional multi-targeting or the exact paths. Shells out to `dotnet` and,

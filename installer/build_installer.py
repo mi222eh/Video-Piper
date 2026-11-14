@@ -4,6 +4,8 @@ Generates:
 1. Portable distribution ZIP archive (`VideoPiper-<ver>-win-x64-portable.zip`)
    with embedded `install.py` and a Swedish README.
 2. Windows Setup installer (`VideoPiper-Setup-<ver>.exe`) via Inno Setup.
+3. Optional WiX per-user MSI (`VideoPiper-<ver>-win-x64.msi`) with `--msi`
+   (built by `installer/msi/build_msi.ps1`, WiX 3.11 required).
 
 Usage (uv recommended — no Python environment setup required):
 
@@ -340,6 +342,30 @@ def build_inno_setup(repo_root: Path, publish_dir: Path, output_dir: Path, versi
     return expected
 
 
+def build_msi(repo_root: Path, publish_dir: Path, output_dir: Path, version: str) -> Path:
+    """Build the WiX 3.11 per-user MSI (installer/msi/build_msi.ps1)."""
+    if platform.system() != "Windows":
+        raise SystemExit("Error: the MSI can only be built on a Windows host.")
+    script = repo_root / "installer" / "msi" / "build_msi.ps1"
+    powershell = shutil.which("powershell")
+    if not powershell:
+        raise SystemExit("Error: Windows PowerShell not found (needed for the WiX build).")
+    cmd = [
+        powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
+        "-PublishDir", str(publish_dir),
+        "-OutDir", str(output_dir),
+        "-Version", version,
+    ]
+    print(f"\nBuilding WiX MSI: VideoPiper-{version}-win-x64.msi...")
+    print("$ " + " ".join(cmd), file=sys.stderr)
+    subprocess.run(cmd, check=True)
+
+    expected = output_dir / f"VideoPiper-{version}-win-x64.msi"
+    if not expected.is_file():
+        raise SystemExit(f"Error: expected MSI was not produced: {expected}")
+    return expected
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="build_installer.py",
@@ -351,6 +377,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--publish", action="store_true", help="Force a fresh dotnet publish.")
     parser.add_argument("--zip-only", action="store_true", help="Build portable ZIP archive only.")
     parser.add_argument("--setup-only", action="store_true", help="Build Inno Setup executable only.")
+    parser.add_argument("--msi", action="store_true",
+                        help="Also build the WiX per-user MSI (Windows host, WiX 3.11 required).")
     parser.add_argument("--regenerate-icon", action="store_true",
                         help="Regenerate installer/app.ico from app-icon.png (needs uv).")
     parser.add_argument("--install-iscc", action="store_true",
@@ -408,6 +436,12 @@ def main(argv: list[str] | None = None) -> int:
         if signing:
             sign_files(signtool, signing, [setup_exe], "Setup exe (post-build)")
         results.append(setup_exe)
+
+    if args.msi:
+        msi = build_msi(repo_root, publish_dir, output_dir, args.app_version)
+        if signing:
+            sign_files(signtool, signing, [msi], "MSI (post-build)")
+        results.append(msi)
 
     print("\n=========================================")
     print("  Build Summary")

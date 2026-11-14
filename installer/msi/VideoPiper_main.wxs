@@ -4,7 +4,7 @@
        Standard dialogs (Error/FilesInUse/ExitDialog/FatalError/UserExit/BrowseDlg)
        adapted from the WiX UIExtension sources (Microsoft Reciprocal License),
        with Swedish literals and without the banner bitmaps. -->
-  <Product Id="*" Name="Video Piper" Language="1053" Version="1.0.0" Codepage="65001"
+  <Product Id="*" Name="Video Piper" Language="1053" Version="$(var.VPVERSION)" Codepage="65001"
            Manufacturer="Video Piper" UpgradeCode="{2b63227e-bfe0-453b-a035-9a87cf967741}">
     <Package Id="*" InstallerVersion="200" Compressed="yes" InstallScope="perUser"
              Description="Video Piper - ladda ner YouTube-video och ljud" />
@@ -69,7 +69,7 @@
       <!-- ================= Welcome ================= -->
       <Dialog Id="WelcomeDlg" Width="370" Height="270" Title="Video Piper - Installation">
         <Control Id="Title" Type="Text" X="13" Y="10" Width="284" Height="15" TabSkip="yes">
-          <Text>Video Piper 1.0.0</Text>
+          <Text>Video Piper $(var.VPVERSION)</Text>
         </Control>
         <Control Id="Description" Type="Text" X="13" Y="30" Width="344" Height="30" TabSkip="yes">
           <Text>Denna guide hjälper dig att installera Video Piper på din dator.</Text>
