@@ -2,7 +2,7 @@ param(
     [string]$PublishDir = "",
     [string]$WixDir = "",
     [string]$OutDir = "",
-    [string]$Version = "1.0.0"
+    [string]$Version = "3.0.0"
 )
 $ErrorActionPreference = "Stop"
 $m = Split-Path -Parent $MyInvocation.MyCommand.Path

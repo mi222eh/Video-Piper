@@ -1,7 +1,4 @@
 """Command-line project manager for Video-Piper.
-    if getattr(args, "msi", False):
-        cmd.append("--msi")
-    p_inst.add_argument("--msi", action="store_true", help="Also build the WiX per-user MSI.")
 
 Wraps the .NET build/run/publish workflow so contributors don't have to remember
 Uno's conditional multi-targeting or the exact paths. Shells out to `dotnet` and,
@@ -181,6 +178,8 @@ def cmd_installer(args: argparse.Namespace) -> int:
         cmd.append("--zip-only")
     if getattr(args, "setup_only", False):
         cmd.append("--setup-only")
+    if getattr(args, "msi", False):
+        cmd.append("--msi")
     return subprocess.call(cmd)
 
 
@@ -274,11 +273,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.set_defaults(func=cmd_publish)
 
     p_inst = sub.add_parser("installer", help="Build Windows setup installer or portable distribution package.")
-    p_inst.add_argument("-v", "--app-version", default="1.0.0", help="Version string for installer (default: 1.0.0).")
+    p_inst.add_argument("-v", "--app-version", default="3.0.0", help="Version string for installer (default: 3.0.0).")
     p_inst.add_argument("-o", "--output", help="Output directory for packages (default: installer/output).")
     p_inst.add_argument("--publish", action="store_true", help="Force a fresh `vpp publish` before packaging.")
     p_inst.add_argument("--zip-only", action="store_true", help="Build portable ZIP archive only.")
     p_inst.add_argument("--setup-only", action="store_true", help="Build Inno Setup executable only.")
+    p_inst.add_argument("--msi", action="store_true", help="Also build the WiX per-user MSI.")
     p_inst.set_defaults(func=cmd_installer)
 
     p_doc = sub.add_parser("doctor", help="Check prerequisites (.NET SDK, yt-dlp, ffmpeg, Inno Setup).")

@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Video Piper — WiX 3.x per-user MSI project.
+  Harvests the published bundle (video-piper/publish/) and packages it with the
+  Swedish UI defined in VideoPiper_main.wxs. Builds with VS full-framework
+  MSBuild (Wix 3.x tasks are 32-bit-in-proc and fail to load into
+  `dotnet msbuild`):
+
+    C:\Program Files\Microsoft Visual Studio\<ver>\<edition>\MSBuild\Current\Bin\MSBuild.exe \
+        installer/msi/VideoPiper.wixproj \
+            -p:PublishDir="<absolute path to video-piper/publish>" \
+            -p:ProductVersion="3.0.0"
+
+  The WiX toolchain must be on disk (default: %TEMP%\wix_root; override with
+  VPP_WIX_DIR). See build_installer.py for the canonical invocation.
+
+  Keep VideoPiper_main.wxs as the template; the harvested fragment is compiled
+  as an additional Compile item by the HarvestDirectory target.
+-->
+<Project
+  xmlns="http://schemas.microsoft.com/developer/msbuild/2003"
+  DefaultTargets="Build">
+
+  <PropertyGroup>
+    <Configuration>Release</Configuration>
+    <Platform>x64</Platform>
+    <OutputType>Package</OutputType>
+    <OutputName>VideoPiper-$(ProductVersion)-win-x64</OutputName>
+    <!-- Wix 3.x tasks are 32-bit-in-proc MSBuild tasks that don't load into the .NET 10 / x64 MSBuild 18 runtime; run heat/candle/light out-of-proc (the default on x64 is conditional on the PROCESSOR_ARCHITECTURE env var being visible, which it is not inside dotnet msbuild) -->
+    <RunWixToolsOutOfProc>true</RunWixToolsOutOfProc>
+    <!-- In-repo output dir (matches the ps1 fallback path) -->
+    <OutputPath>bin\Release\</OutputPath>
+    <OutDir>..\output\</OutDir>
+    <!-- Bypass the obj\<Platform>\<Configuration> auto-derivation (errors on leading slash otherwise) -->
+    <IntermediateOutputPath>obj\</IntermediateOutputPath>
+    <DefineSolutionProperties>false</DefineSolutionProperties>
+    <SuppressIces>ICE03;ICE17;ICE38;ICE64;ICE91</SuppressIces>
+    <Cultures>sv-SE</Cultures>
+    <!-- Publish dir to harvest (absolute path from build_installer.py) -->
+    <PublishDir>$(MSBuildProjectDirectory)\..\publish\</PublishDir>
+    <!-- Version stamped into the wxs ($(var.VPVERSION)) and the OutputName -->
+    <ProductVersion>3.0.0</ProductVersion>
+    <!-- WiX toolchain (override with -p:WixInstallPath=… -p:WixTargetsPath=…; see build_installer.py) -->
+    <WixInstallPath>C:\Users\micke\AppData\Local\Temp\wix_root</WixInstallPath>
+    <WixTargetsPath>C:\Users\micke\AppData\Local\Temp\wix_root\wix.targets</WixTargetsPath>
+    <!-- Compiler defines: PUBLISH is consumed by candle to substitute
+         $(var.PUBLISH) in the harvested fragment; VPVERSION by candle to
+         substitute $(var.VPVERSION) in the wxs. (Plain names work with
+         var.-prefixed $(var.X) references.) -->
+    <DefineConstants>PUBLISH=$(PublishDir);VPVERSION=$(ProductVersion)</DefineConstants>
+    <!-- Match the ps1's -gg (generate GUIDs now) — required for stable component GUIDs across rebuilds -->
+    <HarvestDirectoryGenerateGuidsNow>true</HarvestDirectoryGenerateGuidsNow>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="VideoPiper_main.wxs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <HarvestDirectory Include="$(PublishDir)">
+      <ComponentGroupName>Main</ComponentGroupName>
+      <DirectoryRefId>INSTALLDIR</DirectoryRefId>
+      <PreprocessorVariable>var.PUBLISH</PreprocessorVariable>
+      <SuppressCom>true</SuppressCom>
+      <SuppressRegistry>true</SuppressRegistry>
+      <SuppressRootDirectory>true</SuppressRootDirectory>
+      <KeepEmptyDirectories>false</KeepEmptyDirectories>
+    </HarvestDirectory>
+  </ItemGroup>
+
+  <Import Project="$(WixTargetsPath)" />
+</Project>

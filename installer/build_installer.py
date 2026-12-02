@@ -5,7 +5,7 @@ Generates:
    with embedded `install.py` and a Swedish README.
 2. Windows Setup installer (`VideoPiper-Setup-<ver>.exe`) via Inno Setup.
 3. Optional WiX per-user MSI (`VideoPiper-<ver>-win-x64.msi`) with `--msi`
-   (built by `installer/msi/build_msi.ps1`, WiX 3.11 required).
+   (built by `installer/msi/VideoPiper.wixproj`, WiX 3.14 required).
 
 Usage (uv recommended — no Python environment setup required):
 
@@ -22,7 +22,7 @@ The script itself is stdlib-only. `Pillow` is fetched on demand via
 that step needs `uv` on PATH.
 
 Flags:
-    -v/--app-version    Version string (default: 1.0.0)
+    -v/--app-version    Version string (default: 3.0.0)
     -o/--output         Output directory (default: installer/output)
     --publish           Force a fresh `dotnet publish` even if the bundle is current
     --zip-only          Build the portable ZIP archive only
@@ -57,12 +57,13 @@ import os
 import platform
 import shutil
 import subprocess
+import tempfile
 import sys
 import zipfile
 from pathlib import Path
 
 APP_NAME = "Video Piper"
-APP_VERSION = "1.1.0"
+APP_VERSION = "3.0.0"
 APP_EXE = "VideoPiper.exe"
 WINDOWS_TFM = "net10.0-windows10.0.26100"
 SETUP_BASENAME = "VideoPiper-Setup"
@@ -94,6 +95,37 @@ def require_dotnet() -> str:
     if not dotnet:
         raise SystemExit("Error: 'dotnet' not found on PATH. Install the .NET 10 SDK first.")
     return dotnet
+
+
+def find_vs_msbuild() -> str | None:
+    """Locate the full-framework VS MSBuild.exe (needed for the 32-bit Wix 3.x tasks).
+
+    Wix 3.x tasks are 32-bit-in-proc MSBuild tasks that fail to load into the
+    .NET 10 / x64 MSBuild 18 runtime (MSB4062). Full-framework VS MSBuild loads
+    them fine. Returns None if no install is found.
+    """
+    import glob
+    candidates = glob.glob(
+        r"C:\Program Files\Microsoft Visual Studio\*\*\MSBuild\Current\Bin\MSBuild.exe"
+    )
+    candidates = [c for c in candidates if Path(c).is_file()]
+    if not candidates:
+        return None
+    # Highest version wins — sort by (major, minor) tuple
+    def version_key(path: str):
+        parts = Path(path).parts
+        try:
+            major = int(parts[parts.index("Microsoft Visual Studio") + 1])
+            minor = parts[parts.index("Microsoft Visual Studio") + 2]
+            try:
+                minor_num = int(minor)
+            except ValueError:
+                minor_num = 0
+            return (major, minor_num)
+        except (ValueError, IndexError):
+            return (0, 0)
+    candidates.sort(key=version_key, reverse=True)
+    return candidates[0]
 
 
 def require_uv() -> str:
@@ -343,18 +375,38 @@ def build_inno_setup(repo_root: Path, publish_dir: Path, output_dir: Path, versi
 
 
 def build_msi(repo_root: Path, publish_dir: Path, output_dir: Path, version: str) -> Path:
-    """Build the WiX 3.11 per-user MSI (installer/msi/build_msi.ps1)."""
+    """Build the WiX 3.14 per-user MSI (installer/msi/VideoPiper.wixproj)."""
     if platform.system() != "Windows":
         raise SystemExit("Error: the MSI can only be built on a Windows host.")
-    script = repo_root / "installer" / "msi" / "build_msi.ps1"
-    powershell = shutil.which("powershell")
-    if not powershell:
-        raise SystemExit("Error: Windows PowerShell not found (needed for the WiX build).")
+
+    wixproj = repo_root / "installer" / "msi" / "VideoPiper.wixproj"
+    if not wixproj.is_file():
+        raise SystemExit(f"Error: WiX project not found: {wixproj}")
+
+    # Wix 3.x tasks only load into full-framework VS MSBuild (not dotnet msbuild)
+    vs_msbuild = find_vs_msbuild()
+    if not vs_msbuild:
+        raise SystemExit(
+            "Error: full-framework VS MSBuild.exe not found under "
+            "C:\\Program Files\\Microsoft Visual Studio\\*\\*\\MSBuild\\Current\\Bin\\.\n"
+            "       The Wix 3.x tasks require it (they fail to load into `dotnet msbuild`)."
+        )
+
+    wix_root = os.environ.get("VPP_WIX_DIR") or str(Path(tempfile.gettempdir()) / "wix_root")
+    wix_targets = Path(wix_root) / "wix.targets"
+    if not wix_targets.is_file():
+        raise SystemExit(
+            f"Error: WiX toolchain not found at {wix_root}.\n"
+            "       Extract wix314-binaries.zip there, or set VPP_WIX_DIR to its "
+            "location, then retry. (The ps1 fallback is installer/msi/build_msi.ps1.)"
+        )
+
     cmd = [
-        powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
-        "-PublishDir", str(publish_dir),
-        "-OutDir", str(output_dir),
-        "-Version", version,
+        vs_msbuild, str(wixproj),
+        "-p:PublishDir=" + str(publish_dir),
+        "-p:ProductVersion=" + version,
+        "-p:WixInstallPath=" + wix_root,
+        "-p:WixTargetsPath=" + str(wix_targets),
     ]
     print(f"\nBuilding WiX MSI: VideoPiper-{version}-win-x64.msi...")
     print("$ " + " ".join(cmd), file=sys.stderr)
@@ -378,7 +430,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--zip-only", action="store_true", help="Build portable ZIP archive only.")
     parser.add_argument("--setup-only", action="store_true", help="Build Inno Setup executable only.")
     parser.add_argument("--msi", action="store_true",
-                        help="Also build the WiX per-user MSI (Windows host, WiX 3.11 required).")
+                        help="Also build the WiX per-user MSI (Windows host, WiX 3.14 required).")
     parser.add_argument("--regenerate-icon", action="store_true",
                         help="Regenerate installer/app.ico from app-icon.png (needs uv).")
     parser.add_argument("--install-iscc", action="store_true",

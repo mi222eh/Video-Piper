@@ -15,7 +15,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Video Piper"
-APP_VERSION = "1.0.0"
+APP_VERSION = "3.0.0"
 APP_PUBLISHER = "Video Piper"
 APP_EXE = "VideoPiper.exe"
 APP_URL = "https://github.com/mi222eh/Video-Piper"
