@@ -53,6 +53,19 @@ public partial class App : Application
     {
         // Initialize the ambient logging factory (no-op in release builds).
         InitializeLogging();
+
+        // First-chance exception logging: capture unhandled exceptions and unobserved
+        // task exceptions so they are visible in the same log pipeline instead of dying silently.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            var ex = e.ExceptionObject is Exception exObj ? exObj : new Exception(e.ExceptionObject?.ToString());
+            Log.For(typeof(App)).LogError(ex, "Unhandled exception");
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            Log.For(typeof(App)).LogError(e.Exception, "Unobserved task exception");
+            e.SetObserved();
+        };
         // Load WinUI Resources (kept in code because App.xaml must stay empty for the XamlCompiler)
         Resources.Build(r => r.Merged(
             new Microsoft.UI.Xaml.Controls.XamlControlsResources()));

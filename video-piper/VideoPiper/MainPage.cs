@@ -61,7 +61,6 @@ public sealed partial class MainPage : Page
 
         _ = _simpleVm.InitializeAsync();
         _ = _libraryVm.InitializeAsync();
-        _ = _settingsVm.InitializeAsync();
     }
 
     private void OnShellPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -92,6 +91,7 @@ public sealed partial class MainPage : Page
     private static T WithTip<T>(T element, string text) where T : DependencyObject
     {
         ToolTipService.SetToolTip(element, new ToolTip { Content = text });
+        AutomationProperties.SetName(element, text);
         return element;
     }
 
@@ -212,7 +212,7 @@ public sealed partial class MainPage : Page
                                 // Section header: UTFORSKA
                                 new TextBlock()
                                     .Text("UTFORSKA")
-                                    .FontSize(11)
+                                    .FontSize(12)
                                     .FontWeight(FontWeights.SemiBold)
                                     .Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush"))
                                     .Margin(new Thickness(8, 6, 0, 4)),
@@ -223,7 +223,7 @@ public sealed partial class MainPage : Page
                                 // Section header: DITT BIBLIOTEK
                                 new TextBlock()
                                     .Text("DITT BIBLIOTEK")
-                                    .FontSize(11)
+                                    .FontSize(12)
                                     .FontWeight(FontWeights.SemiBold)
                                     .Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush"))
                                     .Margin(new Thickness(8, 16, 0, 4)),
@@ -273,7 +273,7 @@ public sealed partial class MainPage : Page
                 .Child(
                     new TextBlock()
                         .Text(x => x.Binding(() => vm.SidebarCountsVersion).Convert(_ => countFunc()))
-                        .FontSize(11)
+                        .FontSize(12)
                         .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                 );
             contentGrid.Children(badge);
@@ -306,11 +306,11 @@ public sealed partial class MainPage : Page
                         new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
                             .Children(
                                 new FontIcon().Glyph("\uED25").FontSize(12).Foreground(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush")),
-                                new TextBlock().Text("Biblioteksmapp").FontSize(11).FontWeight(FontWeights.SemiBold)
+                                new TextBlock().Text("Biblioteksmapp").FontSize(12).FontWeight(FontWeights.SemiBold)
                             ),
                         new TextBlock()
                             .Text(x => x.Binding(() => vm.RootPathDisplay))
-                            .FontSize(10)
+                            .FontSize(12)
                             .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                             .TextTrimming(TextTrimming.CharacterEllipsis),
                         new StackPanel()
@@ -321,12 +321,12 @@ public sealed partial class MainPage : Page
                                     .Padding(new Thickness(6, 3, 6, 3))
                                     .CornerRadius(new CornerRadius(4))
                                     .Command(x => x.Binding(() => vm.BrowseCommand))
-                                    .Content(new TextBlock().Text("Byt").FontSize(10)),
+                                    .Content(new TextBlock().Text("Byt").FontSize(12)),
                                 new Button()
                                     .Padding(new Thickness(6, 3, 6, 3))
                                     .CornerRadius(new CornerRadius(4))
                                     .Command(x => x.Binding(() => vm.OpenRootFolderCommand))
-                                    .Content(new TextBlock().Text("Öppna").FontSize(10)),
+                                    .Content(new TextBlock().Text("Öppna").FontSize(12)),
                                 WithTip(
                                     new Button()
                                         .Padding(new Thickness(6, 3, 6, 3))
@@ -466,7 +466,7 @@ public sealed partial class MainPage : Page
                     .Children(
                         new TextBlock()
                             .Text("Format")
-                            .FontSize(10)
+                            .FontSize(12)
                             .Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush"))
                             .HorizontalAlignment(HorizontalAlignment.Center),
                         WithTip(
@@ -507,7 +507,7 @@ public sealed partial class MainPage : Page
                 searchRow,
                 new TextBlock()
                     .Text("Välj en biblioteksmapp först för att kunna ladda ner.")
-                    .FontSize(11)
+                    .FontSize(12)
                     .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                     .Visibility(x => x.Binding(() => vm.ShowNoRootHint).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
             );
@@ -522,7 +522,7 @@ public sealed partial class MainPage : Page
                     .Spacing(2)
                     .Children(
                         new TextBlock().Text("YouTube-sökning").FontSize(16).FontWeight(FontWeights.Bold),
-                        new TextBlock().Text("Sök och spara direkt till ditt bibliotek").FontSize(11).Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                        new TextBlock().Text("Sök och spara direkt till ditt bibliotek").FontSize(12).Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                     )
             );
     }
@@ -541,6 +541,17 @@ public sealed partial class MainPage : Page
             if (e.ClickedItem is LibraryItem item)
             {
                 vm.OpenLibraryItem(item);
+            }
+        };
+        localList.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == Windows.System.VirtualKey.Space)
+            {
+                if (localList.SelectedItem is LibraryItem item)
+                {
+                    vm.OpenLibraryItem(item);
+                    e.Handled = true;
+                }
             }
         };
 
@@ -568,6 +579,17 @@ public sealed partial class MainPage : Page
             if (e.ClickedItem is SearchResult result)
             {
                 vm.SelectSearchResult(result);
+            }
+        };
+        searchList.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == Windows.System.VirtualKey.Space)
+            {
+                if (searchList.SelectedItem is SearchResult result)
+                {
+                    vm.SelectSearchResult(result);
+                    e.Handled = true;
+                }
             }
         };
 
@@ -666,7 +688,7 @@ public sealed partial class MainPage : Page
                     .Children(
                         new TextBlock()
                             .Text("VIDEO")
-                            .FontSize(10)
+                            .FontSize(12)
                             .FontWeight(FontWeights.SemiBold)
                             .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")),
                         new TextBlock()
@@ -691,7 +713,7 @@ public sealed partial class MainPage : Page
                                     .BorderThickness(new Thickness(1))
                                     .Visibility(x => x.Binding(() => vm.SearchAudioOffline).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
                                     .Child(
-                                        new TextBlock().Text("MP3 offline").FontSize(10).FontWeight(FontWeights.SemiBold)
+                                        new TextBlock().Text("MP3 offline").FontSize(12).FontWeight(FontWeights.SemiBold)
                                             .Foreground(ThemeResource.Get<Brush>("VpSuccessBrush"))),
                                 new Border()
                                     .CornerRadius(new CornerRadius(6))
@@ -701,7 +723,7 @@ public sealed partial class MainPage : Page
                                     .BorderThickness(new Thickness(1))
                                     .Visibility(x => x.Binding(() => vm.SearchVideoOffline).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
                                     .Child(
-                                        new TextBlock().Text("MP4 offline").FontSize(10).FontWeight(FontWeights.SemiBold)
+                                        new TextBlock().Text("MP4 offline").FontSize(12).FontWeight(FontWeights.SemiBold)
                                             .Foreground(ThemeResource.Get<Brush>("VpSuccessBrush")))
                             )
                     )
@@ -807,7 +829,7 @@ public sealed partial class MainPage : Page
                                     .Child(
                                         new TextBlock()
                                             .Text(x => x.Binding(() => vm.SelectedSearchDetailError))
-                                            .FontSize(11)
+                                            .FontSize(12)
                                             .TextWrapping(TextWrapping.Wrap)
                                     ),
                                 // Description last: the long, scrollable content.
@@ -900,6 +922,17 @@ public sealed partial class MainPage : Page
             if (e.ClickedItem is LibraryItem item)
             {
                 vm.SelectedItem = item;
+            }
+        };
+        libraryList.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == Windows.System.VirtualKey.Space)
+            {
+                if (libraryList.SelectedItem is LibraryItem item)
+                {
+                    vm.SelectedItem = item;
+                    e.Handled = true;
+                }
             }
         };
 
@@ -1041,7 +1074,7 @@ public sealed partial class MainPage : Page
                                 new FontIcon().Glyph("\uE783").FontSize(13).Foreground(ThemeResource.Get<Brush>("VpErrorBrush")),
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.Error))
-                                    .FontSize(11)
+                                    .FontSize(12)
                                     .TextWrapping(TextWrapping.Wrap)
                                     .VerticalAlignment(VerticalAlignment.Center)
                             ),
@@ -1052,7 +1085,7 @@ public sealed partial class MainPage : Page
                             .Margin(new Thickness(8, 0, 0, 0))
                             .Command(x => x.Binding(() => vm.RetryFailedCommand))
                             .Content("Försök igen")
-                            .FontSize(11)
+                            .FontSize(12)
                             .Visibility(x => x.Binding(() => vm.HasFailedItems)
                                 .Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
                         WithTip(
@@ -1123,7 +1156,7 @@ public sealed partial class MainPage : Page
                                             .Child(
                                                 new TextBlock()
                                                     .Text(x => x.Binding(() => vm.QueueCount).Convert(n => $"{n} i kön"))
-                                                    .FontSize(11)
+                                                    .FontSize(12)
                                                     .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                                             ),
                                         new Button()
@@ -1134,7 +1167,7 @@ public sealed partial class MainPage : Page
                                                 new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
                                                     .Children(
                                                         new FontIcon().Glyph("\uE711").FontSize(10),
-                                                        new TextBlock().Text("Avbryt").FontSize(11)
+                                                        new TextBlock().Text("Avbryt").FontSize(12)
                                                     )
                                             )
                                     )
@@ -1173,6 +1206,17 @@ public sealed partial class MainPage : Page
                 // (vm.RetryQueueEntryCommand) — auto-retrying here instead would
                 // flip the entry to Queued and hide that button.
                 vm.SelectedQueueEntry = entry;
+            }
+        };
+        queueList.KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == Windows.System.VirtualKey.Space)
+            {
+                if (queueList.SelectedItem is LibraryQueueEntry entry)
+                {
+                    vm.SelectedQueueEntry = entry;
+                    e.Handled = true;
+                }
             }
         };
 
@@ -1223,7 +1267,7 @@ public sealed partial class MainPage : Page
                                     .Children(
                                         new Button()
                                             .Content("Rensa klara")
-                                            .FontSize(11)
+                                            .FontSize(12)
                                             .Padding(new Thickness(10, 4, 10, 4))
                                             .CornerRadius(new CornerRadius(6))
                                             .Command(x => x.Binding(() => vm.ClearFinishedQueueEntriesCommand)),
@@ -1231,7 +1275,7 @@ public sealed partial class MainPage : Page
                                         // not-yet-started jobs — the active download keeps running.
                                         new Button()
                                             .Content("Rensa väntande")
-                                            .FontSize(11)
+                                            .FontSize(12)
                                             .Padding(new Thickness(10, 4, 10, 4))
                                             .CornerRadius(new CornerRadius(6))
                                             .Command(x => x.Binding(() => vm.ClearQueueCommand))
@@ -1254,7 +1298,7 @@ public sealed partial class MainPage : Page
         // so the text used to sit frozen after a row was clicked.
         var logText = new TextBlock()
             .TextWrapping(TextWrapping.Wrap)
-            .FontSize(11);
+            .FontSize(12);
 
         var logViewer = new ScrollViewer()
             .MaxHeight(170)
@@ -1267,13 +1311,13 @@ public sealed partial class MainPage : Page
 
         var noLogsPlaceholder = new TextBlock()
             .Text("Inga loggar ännu.")
-            .FontSize(11)
+            .FontSize(12)
             .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
             .Visibility(Visibility.Collapsed); // driven in code
 
         var retryButton = new Button()
             .Content("Försök igen")
-            .FontSize(11)
+            .FontSize(12)
             .Padding(new Thickness(12, 4, 12, 4))
             .CornerRadius(new CornerRadius(6))
             .Visibility(Visibility.Collapsed) // driven in code
@@ -1351,7 +1395,7 @@ public sealed partial class MainPage : Page
                                         .Padding(new Thickness(8, 2, 8, 2))
                                         .CornerRadius(new CornerRadius(4))
                                         .Command(new RelayCommand(() => { vm.SelectedQueueEntry = null; return Task.CompletedTask; }))
-                                        .Content(new TextBlock().Text("Dölj").FontSize(10)),
+                                        .Content(new TextBlock().Text("Dölj").FontSize(12)),
                                     "Dölj loggen")
                             ),
                         noLogsPlaceholder,
@@ -1401,7 +1445,7 @@ public sealed partial class MainPage : Page
                                     .Command(x => x.Binding(() => vm.PlaySelectedCommand))
                                     .Content(
                                         new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                            .Children(new FontIcon().Glyph("\uE768").FontSize(11), new TextBlock().Text("Spela").FontSize(11))
+                                            .Children(new FontIcon().Glyph("\uE768").FontSize(12), new TextBlock().Text("Spela").FontSize(12))
                                     ),
                                 // Per-item format override: re-download as the other
                                 // format (MP3/MP4) regardless of the global toggle.
@@ -1411,7 +1455,7 @@ public sealed partial class MainPage : Page
                                     .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Audio)))
                                     .Content(
                                         new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                            .Children(new FontIcon().Glyph("\uE8D6").FontSize(11), new TextBlock().Text("MP3").FontSize(11))
+                                            .Children(new FontIcon().Glyph("\uE8D6").FontSize(12), new TextBlock().Text("MP3").FontSize(12))
                                     ),
                                 new Button()
                                     .Padding(new Thickness(8, 4, 8, 4))
@@ -1419,7 +1463,7 @@ public sealed partial class MainPage : Page
                                     .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Video)))
                                     .Content(
                                         new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                            .Children(new FontIcon().Glyph("\uE714").FontSize(11), new TextBlock().Text("MP4").FontSize(11))
+                                            .Children(new FontIcon().Glyph("\uE714").FontSize(12), new TextBlock().Text("MP4").FontSize(12))
                                     ),
                                 new Button()
                                     .Padding(new Thickness(8, 4, 8, 4))
@@ -1427,7 +1471,7 @@ public sealed partial class MainPage : Page
                                     .Command(x => x.Binding(() => vm.OpenFolderSelectedCommand))
                                     .Content(
                                         new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                            .Children(new FontIcon().Glyph("\uED25").FontSize(11), new TextBlock().Text("Öppna mapp").FontSize(11))
+                                            .Children(new FontIcon().Glyph("\uED25").FontSize(12), new TextBlock().Text("Öppna mapp").FontSize(12))
                                     ),
                                 // Delete: irreversible when the delete mode removes files
                                 // (the default) — confirm with a dialog that names the
@@ -1452,7 +1496,7 @@ public sealed partial class MainPage : Page
                                         }))
                                         .Content(
                                             new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                                .Children(new FontIcon().Glyph("\uE74D").FontSize(11), new TextBlock().Text("Ta bort").FontSize(11))
+                                                .Children(new FontIcon().Glyph("\uE74D").FontSize(12), new TextBlock().Text("Ta bort").FontSize(12))
                                         ),
                                     "Ta bort ur biblioteket"),
                                 WithTip(
@@ -1475,7 +1519,7 @@ public sealed partial class MainPage : Page
             .CornerRadius(new CornerRadius(4))
             .Command(x => x.Binding(() => vm.ClosePlayerCommand))
             .Content(
-                new FontIcon().Glyph("\uE711").FontSize(11)
+                new FontIcon().Glyph("\uE711").FontSize(12)
             );
         WithTip(closeButton, "Stäng avspelaren");
 #if WINDOWS
@@ -1485,7 +1529,7 @@ public sealed partial class MainPage : Page
             .Margin(new Thickness(0, 0, 4, 0))
             .Command(x => x.Binding(() => vm.PopOutPlayerCommand))
             .Content(
-                new FontIcon().Glyph("\uE835").FontSize(11)
+                new FontIcon().Glyph("\uE835").FontSize(12)
             );
         WithTip(popOutButton, "Öppna i eget fönster");
 #endif
@@ -1520,7 +1564,7 @@ public sealed partial class MainPage : Page
             .Child(
                 new TextBlock()
                     .Text(x => x.Binding(() => vm.PlayerSourceLabel))
-                    .FontSize(10)
+                    .FontSize(12)
                     .FontWeight(FontWeights.SemiBold)
                     .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
             );
@@ -1548,7 +1592,7 @@ public sealed partial class MainPage : Page
                     ),
                 new TextBlock()
                     .Text(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => s ?? string.Empty))
-                    .FontSize(10)
+                    .FontSize(12)
                     .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                     .TextTrimming(TextTrimming.CharacterEllipsis)
                     .Visibility(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
@@ -1723,7 +1767,7 @@ public sealed partial class MainPage : Page
                     .Children(
                         new TextBlock()
                             .Text("Spelning i appen stöds endast på Windows. Filen är sparad i biblioteket.")
-                            .FontSize(11)
+                            .FontSize(12)
                             .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                     ),
                 missingPrompt
@@ -1772,8 +1816,8 @@ public sealed partial class MainPage : Page
             .Content(
                 new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
                     .Children(
-                        new FontIcon().Glyph(isAudio ? "\uE8D6" : "\uE714").FontSize(11),
-                        new TextBlock().Text(isAudio ? "MP3" : "MP4").FontSize(11)
+                        new FontIcon().Glyph(isAudio ? "\uE8D6" : "\uE714").FontSize(12),
+                        new TextBlock().Text(isAudio ? "MP3" : "MP4").FontSize(12)
                     )
             );
         WithTip(button, isAudio ? "Spela ljudversionen (offline eller strömmad)" : "Spela videoversionen (offline eller strömmad)");
@@ -2000,7 +2044,7 @@ public sealed partial class MainPage : Page
                                     .Child(
                                         new TextBlock()
                                             .Text(x => x.Binding(() => shell.QueueState).Convert(s => s.Count.ToString()))
-                                            .FontSize(10)
+                                            .FontSize(12)
                                             .FontWeight(FontWeights.SemiBold)
                                             .Foreground(new SolidColorBrush(Colors.White))
                                             .HorizontalAlignment(HorizontalAlignment.Center)
@@ -2568,8 +2612,8 @@ public sealed partial class MainPage : Page
                                             .Orientation(Orientation.Horizontal)
                                             .Spacing(4)
                                             .Children(
-                                                new FontIcon().Glyph("\uE711").FontSize(11),
-                                                new TextBlock().Text("Avbryt").FontSize(11)
+                                                new FontIcon().Glyph("\uE711").FontSize(12),
+                                                new TextBlock().Text("Avbryt").FontSize(12)
                                             )
                                     )
                             )
