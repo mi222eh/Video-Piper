@@ -5,12 +5,13 @@ using VideoPiper.Models;
 namespace VideoPiper.Services;
 
 /// <summary>
-/// Which download mode the app is in: one-off downloads, or a managed library.
+/// Which mode the app is in: one-off downloads, a managed library, or CD burning.
 /// </summary>
 public enum AppMode
 {
     Simple,
     Library,
+    Burn,
 }
 
 /// <summary>

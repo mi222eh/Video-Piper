@@ -9,6 +9,7 @@ public enum ShellMode
 {
     Simple,
     Library,
+    Burn,
 }
 
 /// <summary>App bar queue icon state (record equality suppresses redundant property raises).</summary>
@@ -31,7 +32,12 @@ public sealed class ShellViewModel : INotifyPropertyChanged
     public ICommand ToggleSettingsCommand { get; }
     public ShellViewModel()
     {
-        _mode = PreferencesService.GetAppMode() == AppMode.Library ? ShellMode.Library : ShellMode.Simple;
+        _mode = PreferencesService.GetAppMode() switch
+        {
+            AppMode.Library => ShellMode.Library,
+            AppMode.Burn => ShellMode.Burn,
+            _ => ShellMode.Simple,
+        };
         var savedTheme = PreferencesService.GetTheme();
         _isDark = savedTheme != "light";
 
@@ -48,6 +54,7 @@ public sealed class ShellViewModel : INotifyPropertyChanged
 
     public bool IsSimple => _mode == ShellMode.Simple;
     public bool IsLibrary => _mode == ShellMode.Library;
+    public bool IsBurn => _mode == ShellMode.Burn;
 
     public ShellMode Mode
     {
@@ -58,6 +65,7 @@ public sealed class ShellViewModel : INotifyPropertyChanged
             {
                 OnPropertyChanged(nameof(IsSimple));
                 OnPropertyChanged(nameof(IsLibrary));
+                OnPropertyChanged(nameof(IsBurn));
             }
         }
     }
@@ -66,7 +74,12 @@ public sealed class ShellViewModel : INotifyPropertyChanged
     public void SetMode(ShellMode mode)
     {
         Mode = mode;
-        PreferencesService.SetAppMode(mode == ShellMode.Library ? AppMode.Library : AppMode.Simple);
+        PreferencesService.SetAppMode(mode switch
+        {
+            ShellMode.Library => AppMode.Library,
+            ShellMode.Burn => AppMode.Burn,
+            _ => AppMode.Simple,
+        });
     }
 
     /// <summary>Current tool state for the status pill: null = loading, "ready" = ok, else a Swedish warning.</summary>
