@@ -27,6 +27,8 @@
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibility"/>
         <converters:StatusToBrushConverter x:Key="StatusToBrush"/>
         <converters:StringToImageSourceConverter x:Key="StringToImageSource"/>
+        <converters:BooleanToBrushConverter x:Key="AccentBrushWhenTrue"/>
+        <converters:BurnCheckGlyphConverter x:Key="BurnCheckGlyph"/>
 
 
         <DataTemplate x:Key="LibraryItemTemplate">
@@ -161,6 +163,41 @@
                             Background="{ThemeResource SubtleFillColorSecondaryBrush}"
                             VerticalAlignment="Center">
                         <TextBlock Text="{Binding KindLabel}" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </Border>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <!-- One row in the burn track list: a checkbox-glyph, title/duration, and a file-size chip. -->
+        <DataTemplate x:Key="BurnTrackTemplate">
+            <Border Margin="0,3,0,3" Padding="12,10,12,10" CornerRadius="8"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon Grid.Column="0" FontSize="16" VerticalAlignment="Center"
+                              Foreground="{Binding IsSelected, Converter={StaticResource AccentBrushWhenTrue}}"
+                              Glyph="{Binding IsSelected, Converter={StaticResource BurnCheckGlyph}}"/>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="{Binding DurationFormatted}" FontSize="12"
+                                   TextTrimming="CharacterEllipsis"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                    </StackPanel>
+
+                    <Border Grid.Column="2" Padding="6,2,6,2" CornerRadius="4"
+                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding FileSizeDisplay}" FontSize="12" FontWeight="SemiBold"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                     </Border>
                 </Grid>

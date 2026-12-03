@@ -47,3 +47,16 @@ public sealed class BooleanToBrushConverter : IValueConverter
     public object ConvertBack(object? value, Type targetType, object? parameter, string language)
         => throw new NotSupportedException();
 }
+
+/// <summary>
+/// Maps <see langword="true"/> to the check glyph and <see langword="false"/> to the
+/// empty-box glyph — used by the burn track rows.
+/// </summary>
+public sealed class BurnCheckGlyphConverter : IValueConverter
+{
+    public object Convert(object? value, Type targetType, object? parameter, string language)
+        => value is true ? "\uE73E" : "\uE73F";
+
+    public object ConvertBack(object? value, Type targetType, object? parameter, string language)
+        => throw new NotSupportedException();
+}
