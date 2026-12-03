@@ -15,11 +15,13 @@ public sealed partial class MainPage : Page
 {
     private readonly Grid _simpleView;
     private readonly Grid _libraryView;
+    private readonly Grid _burnView;
     private readonly Grid _settingsView;
     private readonly ShellViewModel _shell;
     private readonly MainViewModel _simpleVm;
     private readonly LibraryViewModel _libraryVm;
     private readonly SettingsViewModel _settingsVm;
+    private readonly CdBurnViewModel _burnVm;
 
     public MainPage()
     {
@@ -30,15 +32,18 @@ public sealed partial class MainPage : Page
         _simpleVm = App.Host.Services.GetRequiredService<MainViewModel>();
         _libraryVm = App.Host.Services.GetRequiredService<LibraryViewModel>();
         _settingsVm = App.Host.Services.GetRequiredService<SettingsViewModel>();
+        _burnVm = App.Host.Services.GetRequiredService<CdBurnViewModel>();
 
         _simpleView = BuildSimpleView(_simpleVm);
         _libraryView = BuildLibraryView(_libraryVm);
+        _burnView = BuildBurnView(_burnVm);
         _settingsView = BuildSettingsView(_settingsVm);
 
         var viewHost = new Grid()
             .Children(
                 _simpleView,
                 _libraryView,
+                _burnView,
                 _settingsView
             );
 
@@ -61,11 +66,12 @@ public sealed partial class MainPage : Page
 
         _ = _simpleVm.InitializeAsync();
         _ = _libraryVm.InitializeAsync();
+        _ = _burnVm.InitializeAsync();
     }
 
     private void OnShellPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ShellViewModel.IsSimple) or nameof(ShellViewModel.IsLibrary) or nameof(ShellViewModel.SettingsOpen))
+        if (e.PropertyName is nameof(ShellViewModel.IsSimple) or nameof(ShellViewModel.IsLibrary) or nameof(ShellViewModel.IsBurn) or nameof(ShellViewModel.SettingsOpen))
         {
             SyncModeViews();
         }
@@ -77,13 +83,14 @@ public sealed partial class MainPage : Page
         {
             _simpleView.Visibility = Visibility.Collapsed;
             _libraryView.Visibility = Visibility.Collapsed;
+            _burnView.Visibility = Visibility.Collapsed;
             _settingsView.Visibility = Visibility.Visible;
             return;
         }
 
-        var showSimple = _shell.IsSimple;
-        _simpleView.Visibility = showSimple ? Visibility.Visible : Visibility.Collapsed;
-        _libraryView.Visibility = showSimple ? Visibility.Collapsed : Visibility.Visible;
+        _simpleView.Visibility = _shell.IsSimple ? Visibility.Visible : Visibility.Collapsed;
+        _libraryView.Visibility = _shell.IsLibrary ? Visibility.Visible : Visibility.Collapsed;
+        _burnView.Visibility = _shell.IsBurn ? Visibility.Visible : Visibility.Collapsed;
         _settingsView.Visibility = Visibility.Collapsed;
     }
 
@@ -129,6 +136,316 @@ public sealed partial class MainPage : Page
 #else
         return true;
 #endif
+    }
+
+
+    /// <summary>
+    /// CD-burn page: drives picker + disc name, a selectable track list (library audio),
+    /// and a burn/progress/result flow. All state lives in <see cref="CdBurnViewModel"/>.
+    /// </summary>
+    private static Grid BuildBurnView(CdBurnViewModel vm)
+    {
+        // ── Drive picker ─────────────────────────────────────────────────────
+        var driveCombo = new ComboBox()
+            .Width(220)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .ItemsSource(x => x.Binding(() => vm.Drives))
+            .DisplayMemberPath("Name")
+            .SelectedIndex(x => x.Binding(() => vm.SelectedDriveIndex).TwoWay())
+            .IsEnabled(x => x.Binding(() => vm.HasDrives));
+
+        var refreshDrivesButton = WithTip(
+            new Button()
+                .Padding(new Thickness(8, 6, 8, 6))
+                .CornerRadius(new CornerRadius(6))
+                .Command(x => x.Binding(() => vm.RefreshDrivesCommand))
+                .Content(new FontIcon().Glyph("\uE895").FontSize(14)),
+            "Uppdatera brännare");
+
+        // ── Track list ──────────────────────────────────────────────────────
+        var trackList = new ListView()
+            .ItemsSource(x => x.Binding(() => vm.Tracks))
+            .IsItemClickEnabled(true)
+            .SelectionMode(ListViewSelectionMode.None)
+            .MaxHeight(320);
+        trackList.ItemTemplate = Application.Current.Resources["BurnTrackTemplate"] as DataTemplate;
+        trackList.ItemClick += (_, e) =>
+        {
+            if (e.ClickedItem is BurnTrackItem item)
+            {
+                vm.ToggleTrackCommand.Execute(item.Id);
+            }
+        };
+
+        // ── Empty states ────────────────────────────────────────────────────
+        var noTracksState = new StackPanel()
+            .VerticalAlignment(VerticalAlignment.Center)
+            .HorizontalAlignment(HorizontalAlignment.Center)
+            .Spacing(10)
+            .Visibility(x => x.Binding(() => vm.HasTracks).Convert(has => has ? Visibility.Collapsed : Visibility.Visible))
+            .Children(
+                new FontIcon().Glyph("\uE8D6").FontSize(44).Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new TextBlock().Text("Inga spår att bränna").FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
+                new TextBlock().Text("Ladda ner MP3-filer i biblioteket först — de dyker upp här automatiskt.")
+                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
+            );
+
+        var noDrivesHint = new TextBlock()
+            .Text("Inga brännare hittades — kontrollera att en CD/DVD-brännare sitter i datorn.")
+            .FontSize(12)
+            .Foreground(ThemeResource.Get<Brush>("VpWarningBrush"))
+            .Visibility(x => x.Binding(() => vm.HasDrives).Convert(h => h ? Visibility.Collapsed : Visibility.Visible));
+
+        // ── Progress / result banner ───────────────────────────────────────
+        var progressRing = new ProgressRing()
+            .Width(16)
+            .Height(16)
+            .IsActive(x => x.Binding(() => vm.IsBusy));
+
+        var progressCard = new Border()
+            .CornerRadius(new CornerRadius(8))
+            .Padding(new Thickness(12, 10, 12, 10))
+            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .BorderThickness(new Thickness(1))
+            .Visibility(x => x.Binding(() => vm.ShowProgress).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
+            .Child(
+                new Grid()
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto }
+                    )
+                    .ColumnSpacing(10)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        progressRing.Grid(column: 0).VerticalAlignment(VerticalAlignment.Center),
+                        new StackPanel()
+                            .Grid(column: 1)
+                            .Spacing(2)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Children(
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.ProgressText))
+                                    .FontSize(13)
+                                    .FontWeight(FontWeights.SemiBold)
+                                    .TextTrimming(TextTrimming.CharacterEllipsis),
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.ProgressCurrentFile).Convert(f => string.IsNullOrEmpty(f) ? string.Empty : $"Fil: {f}"))
+                                    .FontSize(11)
+                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .TextTrimming(TextTrimming.CharacterEllipsis)
+                            ),
+                        new StackPanel()
+                            .Grid(column: 2)
+                            .Spacing(2)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Children(
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.ProgressPercent).Convert(p => $"{p:0}%"))
+                                    .FontSize(13)
+                                    .FontWeight(FontWeights.SemiBold)
+                                    .HorizontalAlignment(HorizontalAlignment.Right),
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.ProgressCompletedFiles).Convert(c => $"{c}/{vm.ProgressTotalFiles} filer"))
+                                    .FontSize(11)
+                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .HorizontalAlignment(HorizontalAlignment.Right)
+                            )
+                    )
+            );
+
+        var resultCard = new Border()
+            .CornerRadius(new CornerRadius(8))
+            .Padding(new Thickness(12, 10, 12, 10))
+            .Background(x => x.Binding(() => vm.IsSuccess).Convert(s => s
+                ? BrushFromResource("VpSuccessBgBrush", new SolidColorBrush(ColorHelper.FromArgb(34, 34, 197, 94)))
+                : BrushFromResource("VpErrorBgBrush", new SolidColorBrush(ColorHelper.FromArgb(34, 239, 68, 68)))))
+            .BorderBrush(x => x.Binding(() => vm.IsSuccess).Convert(s => s
+                ? BrushFromResource("VpSuccessBorderBrush", new SolidColorBrush(ColorHelper.FromArgb(102, 34, 197, 94)))
+                : BrushFromResource("VpErrorBorderBrush", new SolidColorBrush(ColorHelper.FromArgb(102, 239, 68, 68)))))
+            .BorderThickness(new Thickness(1))
+            .Visibility(x => x.Binding(() => vm.ShowResult).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
+            .Child(
+                new Grid()
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto }
+                    )
+                    .ColumnSpacing(10)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        new FontIcon()
+                            .Glyph(x => x.Binding(() => vm.IsSuccess).Convert(s => s ? "\uE73E" : "\uE74B"))
+                            .FontSize(20)
+                            .Foreground(x => x.Binding(() => vm.IsSuccess).Convert(s => s
+                                ? BrushFromResource("VpSuccessBrush", new SolidColorBrush(ColorHelper.FromArgb(255, 34, 197, 94)))
+                                : BrushFromResource("VpErrorBrush", new SolidColorBrush(ColorHelper.FromArgb(255, 239, 68, 68)))))
+                            .Grid(column: 0)
+                            .VerticalAlignment(VerticalAlignment.Center),
+                        new StackPanel()
+                            .Grid(column: 1)
+                            .Spacing(2)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Children(
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.IsSuccess).Convert(s => s ? "CD:en är färdig!" : "Brännningen misslyckades"))
+                                    .FontSize(14)
+                                    .FontWeight(FontWeights.SemiBold),
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.Error).Convert(e => string.IsNullOrEmpty(e) ? string.Empty : e))
+                                    .FontSize(12)
+                                    .TextWrapping(TextWrapping.Wrap)
+                                    .Visibility(x => x.Binding(() => vm.Error).Convert(e => string.IsNullOrEmpty(e) ? Visibility.Collapsed : Visibility.Visible))
+                            ),
+                        new Button()
+                            .Grid(column: 2)
+                            .Padding(new Thickness(12, 8, 12, 8))
+                            .CornerRadius(new CornerRadius(6))
+                            .Command(x => x.Binding(() => vm.ResetCommand))
+                            .Content(
+                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                                    .Children(
+                                        new FontIcon().Glyph("\uE72C").FontSize(12),
+                                        new TextBlock().Text("Nya valet").FontSize(12).FontWeight(FontWeights.SemiBold)
+                                    )
+                            )
+                    )
+            );
+
+        // ── Main layout ───────────────────────────────────────────────────────
+        return new Grid()
+            .DataContext(vm)
+            .Padding(new Thickness(24, 8, 24, 16))
+            .RowDefinitions(
+                new RowDefinition { Height = GridLength.Auto },   // Header
+                new RowDefinition { Height = GridLength.Auto },   // Drive picker
+                new RowDefinition { Height = GridLength.Auto },   // Disc name
+                new RowDefinition { Height = GridLength.Auto },   // Progress / result
+                new RowDefinition { Height = GridLength.Auto },   // Action row
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // List
+            )
+            .RowSpacing(10)
+            .Children(
+                // Header
+                new StackPanel()
+                    .Grid(row: 0)
+                    .Spacing(4)
+                    .Children(
+                        new TextBlock().Text("Bränn CD").FontSize(17).FontWeight(FontWeights.Bold),
+                        new TextBlock().Text("Välj biblioteksljudfiler, döp skivan och bränn den via den optiska brännaren.")
+                            .FontSize(12)
+                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                    ),
+
+                // Drive picker row
+                new StackPanel()
+                    .Grid(row: 1)
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(8)
+                    .Children(
+                        new TextBlock()
+                            .Text("Brännare")
+                            .FontSize(13)
+                            .FontWeight(FontWeights.SemiBold)
+                            .VerticalAlignment(VerticalAlignment.Center),
+                        driveCombo,
+                        refreshDrivesButton,
+                        noDrivesHint.VerticalAlignment(VerticalAlignment.Center)
+                    ),
+
+                // Disc name
+                new Grid()
+                    .Grid(row: 2)
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
+                    )
+                    .ColumnSpacing(12)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        new TextBlock()
+                            .Text("Skivan")
+                            .FontSize(13)
+                            .FontWeight(FontWeights.SemiBold)
+                            .VerticalAlignment(VerticalAlignment.Center),
+                        new TextBox()
+                            .Text(x => x.Binding(() => vm.DiscName).TwoWay().UpdateSourceTrigger(UpdateSourceTrigger.PropertyChanged))
+                            .PlaceholderText("MIN CD")
+                            .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
+                            .FontSize(13)
+                            .Padding(new Thickness(10, 8, 10, 8))
+                            .CornerRadius(new CornerRadius(6))
+                    ),
+
+                // Progress + result (only one visible at a time)
+                new Grid()
+                    .Grid(row: 3)
+                    .Children(progressCard, resultCard),
+
+                // Action row: selected count + select all / clear / burn / cancel
+                new Grid()
+                    .Grid(row: 4)
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto }
+                    )
+                    .ColumnSpacing(8)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        new TextBlock()
+                            .Text(x => x.Binding(() => vm.SelectedCount).Convert(n => $"{n} av {vm.TotalCount} spår vald — {vm.TotalSelectedSizeDisplay}"))
+                            .FontSize(12)
+                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                            .VerticalAlignment(VerticalAlignment.Center),
+                        new StackPanel()
+                            .Grid(column: 1)
+                            .Orientation(Orientation.Horizontal)
+                            .Spacing(6)
+                            .Children(
+                                new Button()
+                                    .Padding(new Thickness(10, 7, 10, 7))
+                                    .CornerRadius(new CornerRadius(6))
+                                    .Command(x => x.Binding(() => vm.SelectAllCommand))
+                                    .Content(
+                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                                            .Children(new FontIcon().Glyph("\uE73E").FontSize(11), new TextBlock().Text("Välj alla").FontSize(12))
+                                    ),
+                                new Button()
+                                    .Padding(new Thickness(10, 7, 10, 7))
+                                    .CornerRadius(new CornerRadius(6))
+                                    .Command(x => x.Binding(() => vm.DeselectAllCommand))
+                                    .Content(
+                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                                            .Children(new FontIcon().Glyph("\uE73F").FontSize(11), new TextBlock().Text("Rensa").FontSize(12))
+                                    ),
+                                new Button()
+                                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                                    .Padding(new Thickness(14, 7, 14, 7))
+                                    .CornerRadius(new CornerRadius(6))
+                                    .Command(x => x.Binding(() => vm.BurnCommand))
+                                    .Content(
+                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                                            .Children(new FontIcon().Glyph("\uE8D6").FontSize(13), new TextBlock().Text("Bränn").FontSize(13).FontWeight(FontWeights.SemiBold))
+                                    ),
+                                new Button()
+                                    .Padding(new Thickness(10, 7, 10, 7))
+                                    .CornerRadius(new CornerRadius(6))
+                                    .Command(x => x.Binding(() => vm.CancelBurnCommand))
+                                    .Visibility(x => x.Binding(() => vm.IsBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
+                                    .Content(
+                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                                            .Children(new FontIcon().Glyph("\uE711").FontSize(11), new TextBlock().Text("Avbryt").FontSize(12))
+                                    )
+                            )
+                    ),
+
+                // List area (tracks + empty state)
+                new Grid()
+                    .Grid(row: 5)
+                    .Children(trackList, noTracksState)
+            );
     }
 
     private static Grid BuildSimpleView(MainViewModel vm)
@@ -1922,7 +2239,23 @@ public sealed partial class MainPage : Page
                 : new SolidColorBrush(Colors.Transparent)))
             .BorderThickness(new Thickness(0));
 
-        modePanel.Children(simpleBtn, libraryBtn);
+        var burnBtn = new Button()
+            .Padding(new Thickness(14, 6, 14, 6))
+            .CornerRadius(new CornerRadius(6))
+            .Command(new RelayCommand(() => { shell.SetMode(ShellMode.Burn); return Task.CompletedTask; }))
+            .Content(
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                    .Children(
+                        new FontIcon().Glyph("\uE713").FontSize(12),
+                        new TextBlock().Text("Bränn CD").FontSize(12).FontWeight(FontWeights.SemiBold)
+                    )
+            )
+            .Background(x => x.Binding(() => shell.IsBurn).Convert(b => b
+                ? BrushFromResource("SubtleFillColorSecondaryBrush", new SolidColorBrush(Colors.Transparent))
+                : new SolidColorBrush(Colors.Transparent)))
+            .BorderThickness(new Thickness(0));
+
+        modePanel.Children(simpleBtn, libraryBtn, burnBtn);
 
         return new Grid()
             .DataContext(shell)
