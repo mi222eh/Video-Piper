@@ -110,11 +110,13 @@ public partial class App : Application
                     services.AddSingleton<Services.ILibraryDownloadService, Services.LibraryDownloadService>();
                     services.AddSingleton<Services.ISearchService, Services.SearchService>();
                     services.AddSingleton<Services.IStreamService, Services.StreamService>();
+                    services.AddSingleton<Services.ICdBurnService, Services.CdBurnService>();
 
                     // View models (resolved from App.Host.Services by MainPage).
                     services.AddSingleton<ViewModels.MainViewModel>();
                     services.AddSingleton<ViewModels.LibraryViewModel>();
                     services.AddSingleton<ViewModels.SettingsViewModel>();
+                    services.AddSingleton<ViewModels.CdBurnViewModel>();
                 }));
         MainWindow = builder.Window;
         MainWindow.Title = "Video Piper";
