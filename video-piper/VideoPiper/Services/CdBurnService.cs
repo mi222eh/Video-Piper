@@ -494,7 +494,7 @@ internal delegate void DiscFormat2Data_EventHandler([In, MarshalAs(UnmanagedType
 
 [ComImport]
 [TypeLibType(TypeLibTypeFlags.FDual | TypeLibTypeFlags.FDispatchable | TypeLibTypeFlags.FNonExtensible)]
-[Guid("2735413E-7F64-5B0F-8F00-5D77AFBE261E")]
+[Guid("27354130-7F64-5B0F-8F00-5D77AFBE261E")]
 internal interface IDiscMaster2
 {
     [DispId(-4), TypeLibFunc((short)0x41)]
@@ -716,7 +716,7 @@ internal interface IFsiDirectoryItem
 
 [ComImport]
 [TypeLibType(TypeLibTypeFlags.FDual | TypeLibTypeFlags.FDispatchable | TypeLibTypeFlags.FNonExtensible)]
-[Guid("2C941FDB-975B-59BE-A960-9A2A262853A5")]
+[Guid("2C941FD9-975B-59BE-A960-9A2A262853A5")]
 internal interface IFsiItem
 {
     [DispId(11)]
@@ -784,8 +784,8 @@ internal class FileSystemImageResultClass
 }
 
 [ComImport]
-[Guid("2735412E-7F64-5B0F-8F00-5D77AFBE261E")]
 [TypeLibType(TypeLibTypeFlags.FCanCreate)]
+[Guid("2735412E-7F64-5B0F-8F00-5D77AFBE261E")]
 [ClassInterface(ClassInterfaceType.None)]
 internal class MsftDiscMaster2Class
 {
@@ -800,9 +800,9 @@ internal class MsftDiscRecorder2Class
 }
 
 [ComImport]
+[ComSourceInterfaces("DDiscFormat2DataEvents\0")]
 [Guid("2735412A-7F64-5B0F-8F00-5D77AFBE261E")]
-[TypeLibType(TypeLibTypeFlags.FCanCreate)]
-[ClassInterface(ClassInterfaceType.None)]
+[TypeLibType(TypeLibTypeFlags.FCanCreate), ClassInterface(ClassInterfaceType.None)]
 internal class MsftDiscFormat2DataClass
 {
 }
