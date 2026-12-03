@@ -10,10 +10,14 @@ root = true
 
 [*]
 indent_style = space
-end_of_line = crlf
+end_of_line = lf
 trim_trailing_whitespace = true
 insert_final_newline = true
 charset = utf-8
+
+# Windows-native formats keep CRLF (matches .gitattributes).
+[*.{bat,cmd,ps1,iss,wixproj,wxs,manifest,appxmanifest,sln,vcxproj,vcxproj.filters}]
+end_of_line = crlf
 
 ##########################################
 # File Extension Settings
@@ -21,6 +25,7 @@ charset = utf-8
 
 [*.{yml,yaml}]
 indent_size = 2
+end_of_line = lf
 
 [.vsconfig]
 indent_size = 2
@@ -32,6 +37,7 @@ indent_size = 2
 
 [*.{csproj,proj,projitems,shproj}]
 indent_size = 4
+end_of_line = lf
 
 [*.{json,slnf}]
 indent_size = 2
@@ -39,10 +45,12 @@ end_of_line = lf
 
 [*.{props,targets}]
 indent_size = 4
+end_of_line = lf
 
 [*.xaml]
 indent_size = 4
 charset = utf-8-bom
+end_of_line = lf
 
 [*.xml]
 indent_size = 4
@@ -55,9 +63,11 @@ end_of_line = lf
 
 [*.manifest]
 indent_size = 4
+end_of_line = crlf
 
 [*.appxmanifest]
 indent_size = 4
+end_of_line = crlf
 
 [*.{json,css,webmanifest}]
 indent_size = 2
