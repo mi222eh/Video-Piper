@@ -78,11 +78,25 @@ public partial class App : Application
         var pageBg = Application.Current.Resources;
         pageBg.ThemeDictionaries["Light"] = new ResourceDictionary
         {
-            ["VpPageBackgroundBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF3, 0xF3, 0xF3))
+            ["VpPageBackgroundBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF3, 0xF3, 0xF3)),
+            // Light-theme solid state colors: AA-passing on white/light cards.
+            ["VpSuccessBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x15, 0x80, 0x3D)),
+            ["VpWarningBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xA1, 0x62, 0x07)),
+            ["VpErrorBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xB9, 0x1C, 0x1C)),
+            ["VpSuccessBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0x15, 0x80, 0x3D)),
+            ["VpSuccessBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0x15, 0x80, 0x3D)),
+            ["VpWarningBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0xA1, 0x62, 0x07)),
+            ["VpWarningBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0xA1, 0x62, 0x07)),
+            ["VpErrorBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0xB9, 0x1C, 0x1C)),
+            ["VpErrorBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0xB9, 0x1C, 0x1C)),
         };
         pageBg.ThemeDictionaries["Dark"] = new ResourceDictionary
         {
-            ["VpPageBackgroundBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x20, 0x20, 0x20))
+            ["VpPageBackgroundBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x20, 0x20, 0x20)),
+            // Dark-theme red: AA-passing on dark cards (#2C2C2C).
+            ["VpErrorBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF8, 0x71, 0x71)),
+            ["VpErrorBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0xF8, 0x71, 0x71)),
+            ["VpErrorBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0xF8, 0x71, 0x71)),
         };
 
         var builder = this.CreateBuilder(args)

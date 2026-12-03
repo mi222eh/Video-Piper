@@ -318,18 +318,18 @@ public sealed partial class MainPage : Page
                             .Spacing(4)
                             .Children(
                                 new Button()
-                                    .Padding(new Thickness(6, 3, 6, 3))
+                                    .Padding(new Thickness(8, 4, 8, 4))
                                     .CornerRadius(new CornerRadius(4))
                                     .Command(x => x.Binding(() => vm.BrowseCommand))
                                     .Content(new TextBlock().Text("Byt").FontSize(12)),
                                 new Button()
-                                    .Padding(new Thickness(6, 3, 6, 3))
+                                    .Padding(new Thickness(8, 4, 8, 4))
                                     .CornerRadius(new CornerRadius(4))
                                     .Command(x => x.Binding(() => vm.OpenRootFolderCommand))
                                     .Content(new TextBlock().Text("Öppna").FontSize(12)),
                                 WithTip(
                                     new Button()
-                                        .Padding(new Thickness(6, 3, 6, 3))
+                                        .Padding(new Thickness(8, 4, 8, 4))
                                         .CornerRadius(new CornerRadius(4))
                                         .Command(x => x.Binding(() => vm.ResyncCommand))
                                         .Content(new FontIcon().Glyph("\uE895").FontSize(10)),
@@ -471,7 +471,7 @@ public sealed partial class MainPage : Page
                             .HorizontalAlignment(HorizontalAlignment.Center),
                         WithTip(
                             new Button()
-                                .Padding(new Thickness(8, 5, 8, 5))
+                                .Padding(new Thickness(10, 6, 10, 6))
                                 .CornerRadius(new CornerRadius(8))
                                 .Command(new RelayCommand(() => { vm.Kind = vm.Kind == MediaKind.Audio ? MediaKind.Video : MediaKind.Audio; return Task.CompletedTask; }))
                                 .Content(
@@ -487,7 +487,7 @@ public sealed partial class MainPage : Page
                 // Paste button
                 new Button()
                     .Grid(column: 3)
-                    .Padding(new Thickness(8, 9, 8, 9))
+                    .Padding(new Thickness(10, 9, 10, 9))
                     .CornerRadius(new CornerRadius(8))
                     .Command(x => x.Binding(() => vm.PasteCommand))
                     .Content(
@@ -849,7 +849,7 @@ public sealed partial class MainPage : Page
         var localFilterBox = new TextBox()
             .PlaceholderText("Filtrera...")
             .FontSize(12)
-            .Padding(new Thickness(10, 7, 10, 7))
+            .Padding(new Thickness(10, 8, 10, 8))
             .CornerRadius(new CornerRadius(6))
             .Width(140);
 
@@ -939,7 +939,7 @@ public sealed partial class MainPage : Page
         // Search CTA (hidden in the failed section, which offers a retry instead)
         var emptySearchCta = new Button()
             .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
-            .Padding(new Thickness(14, 8, 14, 8))
+            .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
             .HorizontalAlignment(HorizontalAlignment.Center)
             .Visibility(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == LibrarySidebarSection.FailedOnly ? Visibility.Collapsed : Visibility.Visible))
@@ -955,7 +955,7 @@ public sealed partial class MainPage : Page
         // Retry CTA (failed section only)
         var emptyRetryCta = new Button()
             .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
-            .Padding(new Thickness(14, 8, 14, 8))
+            .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
             .HorizontalAlignment(HorizontalAlignment.Center)
             .Visibility(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == LibrarySidebarSection.FailedOnly ? Visibility.Visible : Visibility.Collapsed))
@@ -997,7 +997,7 @@ public sealed partial class MainPage : Page
                     .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new Button()
                     .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
-                    .Padding(new Thickness(14, 8, 14, 8))
+                    .Padding(new Thickness(14, 9, 14, 9))
                     .CornerRadius(new CornerRadius(6))
                     .HorizontalAlignment(HorizontalAlignment.Center)
                     .Command(x => x.Binding(() => vm.BrowseCommand))
@@ -1080,7 +1080,7 @@ public sealed partial class MainPage : Page
                             ),
                         new Button()
                             .Grid(column: 1)
-                            .Padding(new Thickness(10, 3, 10, 3))
+                            .Padding(new Thickness(10, 6, 10, 6))
                             .CornerRadius(new CornerRadius(4))
                             .Margin(new Thickness(8, 0, 0, 0))
                             .Command(x => x.Binding(() => vm.RetryFailedCommand))
@@ -1091,7 +1091,7 @@ public sealed partial class MainPage : Page
                         WithTip(
                             new Button()
                                 .Grid(column: 2)
-                                .Padding(new Thickness(6, 2, 6, 2))
+                                .Padding(new Thickness(8, 4, 8, 4))
                                 .CornerRadius(new CornerRadius(4))
                                 .Margin(new Thickness(6, 0, 0, 0))
                                 .Command(x => x.Binding(() => vm.ClearErrorCommand))
@@ -1160,7 +1160,7 @@ public sealed partial class MainPage : Page
                                                     .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                                             ),
                                         new Button()
-                                            .Padding(new Thickness(8, 2, 8, 2))
+                                            .Padding(new Thickness(10, 6, 10, 6))
                                             .CornerRadius(new CornerRadius(4))
                                             .Command(x => x.Binding(() => vm.StopDownloadCommand))
                                             .Content(
@@ -1268,7 +1268,7 @@ public sealed partial class MainPage : Page
                                         new Button()
                                             .Content("Rensa klara")
                                             .FontSize(12)
-                                            .Padding(new Thickness(10, 4, 10, 4))
+                                            .Padding(new Thickness(10, 6, 10, 6))
                                             .CornerRadius(new CornerRadius(6))
                                             .Command(x => x.Binding(() => vm.ClearFinishedQueueEntriesCommand)),
                                         // "Rensa väntande" (not just "Rensa"): this only removes
@@ -1276,7 +1276,7 @@ public sealed partial class MainPage : Page
                                         new Button()
                                             .Content("Rensa väntande")
                                             .FontSize(12)
-                                            .Padding(new Thickness(10, 4, 10, 4))
+                                            .Padding(new Thickness(10, 6, 10, 6))
                                             .CornerRadius(new CornerRadius(6))
                                             .Command(x => x.Binding(() => vm.ClearQueueCommand))
                                     )
@@ -1318,7 +1318,7 @@ public sealed partial class MainPage : Page
         var retryButton = new Button()
             .Content("Försök igen")
             .FontSize(12)
-            .Padding(new Thickness(12, 4, 12, 4))
+            .Padding(new Thickness(12, 6, 12, 6))
             .CornerRadius(new CornerRadius(6))
             .Visibility(Visibility.Collapsed) // driven in code
             .HorizontalAlignment(HorizontalAlignment.Left);
@@ -1392,7 +1392,7 @@ public sealed partial class MainPage : Page
                                 WithTip(
                                     new Button()
                                         .HorizontalAlignment(HorizontalAlignment.Right)
-                                        .Padding(new Thickness(8, 2, 8, 2))
+                                        .Padding(new Thickness(10, 6, 10, 6))
                                         .CornerRadius(new CornerRadius(4))
                                         .Command(new RelayCommand(() => { vm.SelectedQueueEntry = null; return Task.CompletedTask; }))
                                         .Content(new TextBlock().Text("Dölj").FontSize(12)),
@@ -1501,7 +1501,7 @@ public sealed partial class MainPage : Page
                                     "Ta bort ur biblioteket"),
                                 WithTip(
                                     new Button()
-                                        .Padding(new Thickness(6, 4, 6, 4))
+                                        .Padding(new Thickness(8, 6, 8, 6))
                                         .CornerRadius(new CornerRadius(6))
                                         .Command(x => x.Binding(() => vm.DeselectCommand))
                                         .Content(new FontIcon().Glyph("\uE711").FontSize(10)),
@@ -1515,7 +1515,7 @@ public sealed partial class MainPage : Page
     private static Border BuildPlayerDock(LibraryViewModel vm)
     {
         var closeButton = new Button()
-            .Padding(new Thickness(6, 3, 6, 3))
+            .Padding(new Thickness(8, 6, 8, 6))
             .CornerRadius(new CornerRadius(4))
             .Command(x => x.Binding(() => vm.ClosePlayerCommand))
             .Content(
@@ -1524,7 +1524,7 @@ public sealed partial class MainPage : Page
         WithTip(closeButton, "Stäng avspelaren");
 #if WINDOWS
         var popOutButton = new Button()
-            .Padding(new Thickness(6, 3, 6, 3))
+            .Padding(new Thickness(8, 6, 8, 6))
             .CornerRadius(new CornerRadius(4))
             .Margin(new Thickness(0, 0, 4, 0))
             .Command(x => x.Binding(() => vm.PopOutPlayerCommand))
@@ -1673,7 +1673,7 @@ public sealed partial class MainPage : Page
         // stream is loading/playing (the user chose Strömma instead of downloading).
         var downloadMissingButton = new Button()
             .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
-            .Padding(new Thickness(14, 8, 14, 8))
+            .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
             .Command(x => x.Binding(() => vm.DownloadSelectedCommand))
             .Content(
@@ -1685,7 +1685,7 @@ public sealed partial class MainPage : Page
             );
 
         var streamMissingButton = new Button()
-            .Padding(new Thickness(14, 8, 14, 8))
+            .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
             .Command(x => x.Binding(() => vm.StreamSelectedCommand))
             .Content(
@@ -2118,7 +2118,7 @@ public sealed partial class MainPage : Page
                 new Button()
                     .Grid(column: 1)
                     .VerticalAlignment(VerticalAlignment.Top)
-                    .Padding(new Thickness(14, 7, 14, 7))
+                    .Padding(new Thickness(14, 9, 14, 9))
                     .CornerRadius(new CornerRadius(6))
                     .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
                     .Command(x => x.Binding(() => vm.CheckAllCommand))
@@ -2230,7 +2230,7 @@ public sealed partial class MainPage : Page
                                 // update/fetch — a disabled "Senaste" status button was
                                 // replaced by the state-colored status line above.
                                 new Button()
-                                    .Padding(new Thickness(10, 4, 10, 4))
+                                    .Padding(new Thickness(10, 6, 10, 6))
                                     .CornerRadius(new CornerRadius(6))
                                     .Visibility(x => x.Binding(() => tool.HasUpdate).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
                                     .Command(x => x.Binding(() => tool.UpdateCommand))
@@ -2242,7 +2242,7 @@ public sealed partial class MainPage : Page
                                             .FontWeight(FontWeights.SemiBold)
                                     ),
                                 new Button()
-                                    .Padding(new Thickness(10, 4, 10, 4))
+                                    .Padding(new Thickness(10, 6, 10, 6))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => tool.CheckCommand))
                                     .IsEnabled(x => x.Binding(() => tool.Busy).Convert(b => !b))
@@ -2396,7 +2396,7 @@ public sealed partial class MainPage : Page
                             .Spacing(8)
                             .Children(
                                 new Button()
-                                    .Padding(new Thickness(14, 7, 14, 7))
+                                    .Padding(new Thickness(14, 9, 14, 9))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.InstallYtDlpCommand))
                                     .Visibility(x => x.Binding(() => vm.YtDlpMissing).Convert(m => m ? Visibility.Visible : Visibility.Collapsed))
@@ -2416,7 +2416,7 @@ public sealed partial class MainPage : Page
                                             )
                                     ),
                                 new Button()
-                                    .Padding(new Thickness(14, 7, 14, 7))
+                                    .Padding(new Thickness(14, 9, 14, 9))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.InstallFfmpegCommand))
                                     .Visibility(x => x.Binding(() => vm.FfmpegMissing).Convert(m => m ? Visibility.Visible : Visibility.Collapsed))
@@ -2603,7 +2603,7 @@ public sealed partial class MainPage : Page
                                     .Visibility(x => x.Binding(() => vm.ProgressMessage).Convert(m => string.IsNullOrEmpty(m) ? Visibility.Collapsed : Visibility.Visible)),
                                 new Button()
                                     .Grid(column: 1)
-                                    .Padding(new Thickness(10, 4, 10, 4))
+                                    .Padding(new Thickness(10, 6, 10, 6))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.StopDownloadCommand))
                                     .Visibility(x => x.Binding(() => vm.IsBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))

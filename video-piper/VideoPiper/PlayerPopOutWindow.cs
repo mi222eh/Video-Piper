@@ -1,5 +1,6 @@
 #if WINDOWS
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 
 namespace VideoPiper;
@@ -38,7 +39,7 @@ public sealed class PlayerPopOutWindow : Window
         _fsButton = new Button
         {
             Content = new FontIcon { Glyph = "\uE740", FontSize = 12 }, // maximize
-            Padding = new Microsoft.UI.Xaml.Thickness(8, 4, 8, 4),
+            Padding = new Microsoft.UI.Xaml.Thickness(8, 6, 8, 6),
             VerticalAlignment = VerticalAlignment.Center
         };
         _fsButton.Click += OnToggleFullScreen;
@@ -47,7 +48,7 @@ public sealed class PlayerPopOutWindow : Window
         var closeButton = new Button
         {
             Content = new FontIcon { Glyph = "\uE711", FontSize = 12 }, // close
-            Padding = new Microsoft.UI.Xaml.Thickness(8, 4, 8, 4),
+            Padding = new Microsoft.UI.Xaml.Thickness(8, 6, 8, 6),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Microsoft.UI.Xaml.Thickness(6, 0, 0, 0)
         };
@@ -86,10 +87,11 @@ public sealed class PlayerPopOutWindow : Window
         Closed += (_, _) => ClosedChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Icon-only buttons in this window carry tooltips.</summary>
+    /// <summary>Icon-only buttons in this window carry tooltips and an automation name.</summary>
     private static void SetTip(DependencyObject element, string text)
     {
         ToolTipService.SetToolTip(element, new ToolTip { Content = text });
+        AutomationProperties.SetName(element, text);
     }
 
     /// <summary>
