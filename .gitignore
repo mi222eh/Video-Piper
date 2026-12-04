@@ -9,4 +9,4 @@ __pycache__/
 *.py[cod]
 
 # Stray untracked IMAPI2 interop (never committed)
-imapi_interop.cs
+/imapi_interop.cs
