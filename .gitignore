@@ -7,3 +7,6 @@ installer/output/
 # Python cache
 __pycache__/
 *.py[cod]
+
+# Stray untracked IMAPI2 interop (never committed)
+/imapi_interop.cs
