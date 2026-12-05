@@ -196,6 +196,13 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
 
     public bool IsSuccess => _isComplete && _isSuccess;
 
+    /// <summary>Outcome text for the assertive live region: empty until the burn
+    /// completes, then the result — it changes on both success and failure, so the
+    /// screen reader announces the outcome either way.</summary>
+    public string ResultMessage => _isComplete
+        ? (_isSuccess ? "CD:en är färdig!" : "Brännningen misslyckades")
+        : string.Empty;
+
     public bool HasError => !string.IsNullOrEmpty(_error);
 
     public string? Error => _error;
@@ -460,6 +467,7 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(IsBusy));
         OnPropertyChanged(nameof(IsComplete));
         OnPropertyChanged(nameof(IsSuccess));
+        OnPropertyChanged(nameof(ResultMessage));
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(Error));
         OnPropertyChanged(nameof(ShowProgress));

@@ -15,6 +15,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isBusy;
     private bool _showProgress;
     private string _progressLabel = string.Empty;
+    private string _progressPhase = string.Empty;
     private double _progressPercent;
     private string? _progressSpeed;
     private string? _progressMessage;
@@ -28,6 +29,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _installYtDlpBusy;
     private bool _installFfmpegBusy;
     private string? _installStatus;
+    private string? _installPhase;
     private bool _isDark = true;
     private MediaKind _format = MediaKind.Audio;
     private CancellationTokenSource? _downloadCts;
@@ -163,6 +165,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => Set(ref _progressLabel, value);
     }
 
+    /// <summary>Phase-only progress text (no percent): the target of the polite live
+    /// region, so screen readers announce phase changes once, never per-tick percent.</summary>
+    public string ProgressPhase
+    {
+        get => _progressPhase;
+        private set => Set(ref _progressPhase, value);
+    }
+
     public double ProgressPercent
     {
         get => _progressPercent;
@@ -255,6 +265,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => Set(ref _installStatus, value);
     }
 
+    /// <summary>Phase-only install text (no percent): the target of the polite live
+    /// region, so screen readers announce the phase once, never per download chunk.</summary>
+    public string? InstallPhase
+    {
+        get => _installPhase;
+        private set => Set(ref _installPhase, value);
+    }
+
     public bool DownloadFinished
     {
         get => _downloadFinished;
@@ -310,7 +328,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             try
             {
-                var status = await _systemService.EnsureToolsAsync(msg => OnUi(() => InstallStatus = msg));
+                var status = await _systemService.EnsureToolsAsync(msg => OnUi(() =>
+                {
+                    InstallStatus = msg;
+                    InstallPhase = msg;
+                }));
                 OnUi(() =>
                 {
                     YtDlpVersion = status.YtDlp.Available ? $"yt-dlp v{StripVersionPrefix(status.YtDlp.Version)}" : null;
@@ -318,11 +340,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
                     YtDlpMissing = !status.YtDlp.Available;
                     FfmpegMissing = !status.Ffmpeg.Available;
                     InstallStatus = null;
+                    InstallPhase = null;
                 });
             }
             catch (Exception ex)
             {
-                OnUi(() => InstallStatus = $"Verktygsfel: {UiErrors.FromException(ex, "okänt fel")}");
+                OnUi(() =>
+                {
+                    InstallStatus = $"Verktygsfel: {UiErrors.FromException(ex, "okänt fel")}";
+                    InstallPhase = "Verktygsfel";
+                });
             }
         });
     }
@@ -380,6 +407,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnUi(() =>
         {
             ProgressLabel = "Avbruten";
+            ProgressPhase = "Avbruten";
             ProgressMessage = "Nedladdningen avbröts av användaren.";
         });
     }
@@ -455,6 +483,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             ProgressMessage = "Ett fel uppstod: yt-dlp eller ffmpeg saknas. Hämta verktygen först.";
             ShowProgress = true;
             ProgressLabel = "Ett fel uppstod";
+            ProgressPhase = "Ett fel uppstod";
             return;
         }
 
@@ -464,6 +493,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         ProgressPercent = 0;
         ProgressSpeed = null;
         ProgressLabel = "Initierar...";
+        ProgressPhase = "Initierar...";
         ProgressMessage = "Startar nedladdning...";
         Error = null;
         _downloadCts = new CancellationTokenSource();
@@ -478,6 +508,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             OnUi(() =>
             {
                 ProgressLabel = "Avbruten";
+                ProgressPhase = "Avbruten";
                 ProgressMessage = "Nedladdningen avbröts.";
                 ShowProgress = true;
                 DownloadFinished = false;
@@ -490,6 +521,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 Error = message;
                 ProgressLabel = "Kunde inte ladda ner";
+                ProgressPhase = "Kunde inte ladda ner";
                 ProgressMessage = message;
                 ShowProgress = true;
                 DownloadFinished = false;
@@ -509,22 +541,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 case "starting":
                     ProgressLabel = "Initierar...";
+                    ProgressPhase = "Initierar...";
                     break;
 
                 case "downloading":
                     ProgressLabel = progress.Percent is > 0
                         ? $"Laddar ner ({progress.Percent.Value:0}%)"
                         : "Laddar ner...";
+                    ProgressPhase = "Laddar ner...";
                     ProgressSpeed = string.IsNullOrEmpty(progress.Speed) ? null : $"{progress.Speed} · ETA {progress.Eta}";
                     break;
 
                 case "converting":
                     ProgressLabel = "Konverterar ljud...";
+                    ProgressPhase = "Konverterar ljud...";
                     ProgressPercent = 99;
                     break;
 
                 case "finished":
                     ProgressLabel = "Nedladdning slutförd!";
+                    ProgressPhase = "Nedladdning slutförd!";
                     ProgressPercent = 100;
                     ProgressSpeed = null;
                     DownloadFinished = true;
@@ -535,6 +571,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
                 case "error":
                     ProgressLabel = "Kunde inte ladda ner";
+                    ProgressPhase = "Kunde inte ladda ner";
                     DownloadFinished = false;
                     break;
             }
@@ -588,7 +625,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void OnInstallProgress(string message, double? percent)
     {
-        OnUi(() => InstallStatus = percent is > 0 ? $"{message} ({percent.Value:0}%)" : message);
+        OnUi(() =>
+        {
+            InstallStatus = percent is > 0 ? $"{message} ({percent.Value:0}%)" : message;
+            InstallPhase = message;
+        });
     }
 
     private Task ToggleThemeAsync()
