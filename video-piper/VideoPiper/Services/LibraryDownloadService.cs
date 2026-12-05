@@ -257,6 +257,39 @@ public sealed class LibraryDownloadService : ILibraryDownloadService
         Action<double>? onPercent = null,
         Action<string>? onLine = null)
     {
+        try
+        {
+            return await RunYtDlpCoreAsync(ytDlpPath, arguments, workingDirectory, cancellationToken, onPercent, onLine);
+        }
+        catch (InvalidOperationException ex) when (IsUntrustedReparsePoint(ex))
+        {
+            // WinError 448: the working directory descends through an untrusted reparse
+            // point. The child fails at CreateProcess time (before any output), so the
+            // retry is clean — no partial lines were emitted. Retry once with the safe
+            // fallback directory (verified temp path).
+            var safeDir = SafeWorkingDirectory.Resolve(null);
+            Log.For(typeof(LibraryDownloadService)).LogWarning(
+                "WinError 448 med arbetsmapp {0} — provar säker mapp {1}", workingDirectory, safeDir);
+            return await RunYtDlpCoreAsync(ytDlpPath, arguments, safeDir, cancellationToken, onPercent, onLine);
+        }
+    }
+
+    private static bool IsUntrustedReparsePoint(Exception ex)
+    {
+        var msg = ex.Message;
+        return msg.Contains("untrusted mount point", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("WinError 448", StringComparison.OrdinalIgnoreCase)
+            || msg.Contains("ERROR_UNTRUSTED_REPARSE_POINT", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task<string> RunYtDlpCoreAsync(
+        string ytDlpPath,
+        string arguments,
+        string workingDirectory,
+        CancellationToken cancellationToken,
+        Action<double>? onPercent = null,
+        Action<string>? onLine = null)
+    {
         var psi = new ProcessStartInfo(ytDlpPath, arguments)
         {
             // Pin the working directory to the item's target folder. Without this the child
