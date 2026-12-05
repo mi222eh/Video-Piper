@@ -111,10 +111,19 @@ A minimal Remotion project (the layout below is known-good):
 ```bash
 cd .local/remotion
 npm install --no-audit --no-fund          # first run: minutes
-npx remotion render SessionReport out/session-report.mp4
+# Render frames (no ffmpeg), then encode with the app-managed ffmpeg:
+npx remotion render SessionReport --sequence --image-format png \
+  --image-sequence-pattern "[frame].[ext]"
+# frames land in out/<CompositionId>/NNNN.png — encode from the file pattern:
+"C:/Users/micke/AppData/Local/VideoPiper/Tools/ffmpeg.exe" -y \
+  -framerate 30 -i "out/SessionReport/%04d.png" \
+  -c:v libx264 -pix_fmt yuv420p -crf 20 -preset medium -movflags +faststart \
+  out/session-report.mp4
 ```
-The first render downloads Remotion's Chrome Headless Shell (≈120 MB) — expect
-several minutes for a 60 s 1080p clip. Keep the movie ≤ 90 s.
+The first run downloads Remotion's Chrome Headless Shell (≈120 MB). Keep the
+movie ≤ 90 s. **Do NOT use the plain `npx remotion render … out.mp4` path here**
+— it fails in this sandbox (see Pitfalls); the image-sequence + manual-encode
+path is the reliable one.
 
 ## 5. Report back
 
@@ -122,3 +131,40 @@ Summarize in chat: what the numbers are, where the artifacts live
 (`.local/report.html`, `.local/remotion/out/session-report.mp4`), which
 verification was actually run, and anything left open with its reason. Do not
 commit `.local/` — it stays per-machine.
+
+## Pitfalls (hit on this machine)
+
+- **The direct `npx remotion render … out.mp4` fails in this sandbox.** Remotion
+  pipes rendered frames into a bundled/overridden `ffmpeg.exe` that writes a
+  `pre-encode.mp4` into `os.tmpdir()`; that child dies with
+  `Error opening output … Permission denied` (or `write EOF` / `write EPIPE` for
+  the PNG-sequence-to-ffmpeg path). Reproduced: the *same* ffmpeg binary, spawned
+  the same way, writes fine in isolation — the block is specific to Remotion's
+  frame-pipe spawn. **Working path:** render a PNG **image sequence** (node /
+  Chromium write the frames — allowed), then encode with the app-managed ffmpeg
+  from the **file pattern** (no stdin pipe):
+  ```bash
+  npx remotion render SessionReport --sequence --image-format png \
+    --image-sequence-pattern "[frame].[ext]"
+  "C:/Users/micke/AppData/Local/VideoPiper/Tools/ffmpeg.exe" -y \
+    -framerate 30 -i "out/SessionReport/%04d.png" \
+    -c:v libx264 -pix_fmt yuv420p -crf 20 -preset medium -movflags +faststart \
+    out/session-report.mp4
+  ```
+  The `--image-sequence-pattern` uses `[frame]`/`[ext]` placeholders (NOT `%04d`);
+  it resolves relative to an auto `out/<CompositionId>/` dir, so use a bare
+  `[frame].[ext]` and read frames from `out/SessionReport/`.
+- **`Config.overrideFfmpegCommand` / `setBinariesDirectory` do not fix the direct
+  render.** The override only rewrites args; the binary is resolved from
+  `getExecutablePath({type:'ffmpeg', binariesDirectory})`. Swapping in the
+  app-managed ffmpeg (`cp -r node_modules/@remotion/compositor-win32-x64-msvc
+  ffmpeg-bin` + copy the app `ffmpeg.exe` over it, then
+  `Config.setBinariesDirectory(path.resolve(process.cwd(),'ffmpeg-bin'))`) makes
+  the binary *resolve* correctly, but Remotion's frame-pipe spawn is still
+  sandbox-blocked — so the image-sequence path above is required regardless.
+  (`__dirname` does NOT work in the bundled config — use `process.cwd()`.)
+- **Remotion's bundled ffmpeg has no filters** (`--disable-filters`): a
+  `-f lavfi` sanity check fails with "Filter not found" — expected, not the
+  permission problem. Test file writing with the app-managed binary instead.
+- **Contiguous scene budget**: `Sequence` `from` values must tile exactly to
+  `DURATION`, and the last scene needs ≥ 3 s or its springs end mid-flight.
