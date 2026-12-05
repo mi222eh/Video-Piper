@@ -133,8 +133,8 @@ public class CdBurnViewModelTests
         {
             DrivesToReturn = new[]
             {
-                new CdBurnDriveInfo(0, "TSSTcorp CDDMW-D"),
-                new CdBurnDriveInfo(1, "Pioneer DVDRW"),
+                new CdBurnDriveInfo(0, "TSSTcorp CDDMW-D", 1),
+                new CdBurnDriveInfo(1, "Pioneer DVDRW", 1),
             },
         };
         var vm = await CreateVm(service, new StubTrackSource());
@@ -154,6 +154,78 @@ public class CdBurnViewModelTests
         Assert.IsFalse(vm.HasDrives);
         Assert.AreEqual(-1, vm.SelectedDriveIndex);
         Assert.IsFalse(vm.BurnCommand.CanExecute(null));
+    }
+
+    [TestMethod]
+    public async Task Initialize_WithoutDrives_ShowsNoRecorderState()
+    {
+        var vm = await CreateVm(new FakeBurnService(), new StubTrackSource());
+
+        Assert.AreEqual(CdBurnState.NoRecorder, vm.BurnState);
+        Assert.IsTrue(vm.ShowBurnStateReason);
+        StringAssert.Contains(vm.BurnStateReason, "CD-upptagare");
+    }
+
+    [TestMethod]
+    public async Task Burn_NonBlankMedia_BlocksBurnWithReason()
+    {
+        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", 5) } };
+        var vm = await CreateVm(service, new StubTrackSource());
+        vm.SelectedDriveIndex = 0;
+
+        Assert.AreEqual(CdBurnState.NotBlank, vm.BurnState);
+        Assert.IsTrue(vm.ShowBurnStateReason);
+        StringAssert.Contains(vm.BurnStateReason, "inte tom");
+        Assert.IsFalse(vm.BurnCommand.CanExecute(null));
+    }
+
+    [TestMethod]
+    public async Task Burn_NoMedia_BlocksBurnWithReason()
+    {
+        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", 8) } };
+        var vm = await CreateVm(service, new StubTrackSource());
+        vm.SelectedDriveIndex = 0;
+
+        Assert.AreEqual(CdBurnState.NoMedia, vm.BurnState);
+        StringAssert.Contains(vm.BurnStateReason, "skiva");
+        Assert.IsFalse(vm.BurnCommand.CanExecute(null));
+    }
+
+    [TestMethod]
+    public async Task Burn_UnreadableMediaState_BlocksBurnWithReason()
+    {
+        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", -1) } };
+        var vm = await CreateVm(service, new StubTrackSource());
+        vm.SelectedDriveIndex = 0;
+
+        Assert.AreEqual(CdBurnState.UnsupportedMedia, vm.BurnState);
+        Assert.IsFalse(string.IsNullOrEmpty(vm.BurnStateReason));
+        Assert.IsFalse(vm.BurnCommand.CanExecute(null));
+    }
+
+    [TestMethod]
+    public async Task BurnState_FollowsSelectedDrive()
+    {
+        var service = new FakeBurnService
+        {
+            DrivesToReturn = new[]
+            {
+                new CdBurnDriveInfo(0, "Blank", 1),
+                new CdBurnDriveInfo(1, "Full", 3),
+            },
+        };
+        var vm = await CreateVm(service, new StubTrackSource());
+        vm.SelectedDriveIndex = 0;
+
+        Assert.AreEqual(CdBurnState.Ready, vm.BurnState);
+        Assert.IsFalse(vm.ShowBurnStateReason);
+        Assert.AreEqual(string.Empty, vm.BurnStateReason);
+
+        vm.SelectedDriveIndex = 1;
+
+        Assert.AreEqual(CdBurnState.DiscFull, vm.BurnState);
+        Assert.IsTrue(vm.ShowBurnStateReason);
+        StringAssert.Contains(vm.BurnStateReason, "full");
     }
 
     [TestMethod]
@@ -231,7 +303,7 @@ public class CdBurnViewModelTests
         var source = new StubTrackSource { IsRootSet = true };
         source.Items.Add(AudioItem("a1", "Låt 1", 1024, DateTimeOffset.UtcNow));
         source.Items.Add(AudioItem("a2", "Låt 2", 2048, DateTimeOffset.UtcNow));
-        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0") } };
+        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", 1) } };
         var vm = await CreateVm(service, source);
         vm.SelectedDriveIndex = 0;
 
@@ -247,7 +319,7 @@ public class CdBurnViewModelTests
     {
         var source = new StubTrackSource { IsRootSet = true };
         source.Items.Add(AudioItem("a1", "Låt 1", 1024, DateTimeOffset.UtcNow));
-        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0") } };
+        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", 1) } };
         var vm = await CreateVm(service, source);
         vm.SelectAllCommand.Execute(null);
 
@@ -263,7 +335,7 @@ public class CdBurnViewModelTests
     {
         var source = new StubTrackSource { IsRootSet = true };
         source.Items.Add(AudioItem("a1", "Låt 1", 1024, DateTimeOffset.UtcNow));
-        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0") } };
+        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", 1) } };
         var vm = await CreateVm(service, source);
 
         vm.ToggleTrackCommand.Execute("a1");
@@ -290,7 +362,7 @@ public class CdBurnViewModelTests
     {
         var source = new StubTrackSource { IsRootSet = true };
         source.Items.Add(AudioItem("a1", "Låt 1", 1024, DateTimeOffset.UtcNow));
-        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0") } };
+        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", 1) } };
         var vm = await CreateVm(service, source);
         vm.SelectAllCommand.Execute(null);
         Assert.AreEqual(1, vm.SelectedCount);
@@ -311,7 +383,7 @@ public class CdBurnViewModelTests
         var source = new StubTrackSource { IsRootSet = true };
         source.Items.Add(AudioItem("a1", "Låt 1", 1024, DateTimeOffset.UtcNow));
         source.Items.Add(AudioItem("a2", "Låt 2", 2048, DateTimeOffset.UtcNow));
-        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0") } };
+        var service = new FakeBurnService { DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", 1) } };
         var vm = await CreateVm(service, source);
         vm.SelectedDriveIndex = 0;
         vm.SelectAllCommand.Execute(null);
@@ -334,7 +406,7 @@ public class CdBurnViewModelTests
         source.Items.Add(AudioItem("a1", "Låt 1", 1024, DateTimeOffset.UtcNow));
         var service = new FakeBurnService
         {
-            DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0") },
+            DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", 1) },
             BurnResult = new(false, "Disken är full."),
         };
         var vm = await CreateVm(service, source);
@@ -360,7 +432,7 @@ public class CdBurnViewModelTests
         {
             var service = new FakeBurnService
             {
-                DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0") },
+                DrivesToReturn = new[] { new CdBurnDriveInfo(0, "Drive0", 1) },
             };
             var vm = new CdBurnViewModel(service, new StubTrackSource());
 

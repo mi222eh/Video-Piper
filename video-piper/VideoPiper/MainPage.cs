@@ -478,7 +478,13 @@ public sealed partial class MainPage : Page
                             .VerticalAlignment(VerticalAlignment.Center),
                         driveCombo,
                         refreshDrivesButton,
-                        noDrivesHint.VerticalAlignment(VerticalAlignment.Center)
+                        noDrivesHint.VerticalAlignment(VerticalAlignment.Center),
+                        new TextBlock()
+                            .Text(x => x.Binding(() => vm.BurnStateReason))
+                            .FontSize(12)
+                            .Foreground(ThemeResource.Get<Brush>("VpWarningBrush"))
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Visibility(x => x.Binding(() => vm.ShowBurnStateReason).Convert(v => v ? Visibility.Visible : Visibility.Collapsed))
                     ),
 
                 // Disc name

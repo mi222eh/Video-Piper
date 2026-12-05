@@ -123,4 +123,25 @@ internal static class CdBurnHelpers
 
         return GetAvailableFreeSpace(dirPath) is { } free && free >= requiredBytes;
     }
+
+    /// <summary>
+    /// Maps an IMAPI <c>IMAPI_FORMAT2_DATA_MEDIA_STATE</c> value (as read from
+    /// <c>IDiscFormat2Data.CurrentMediaStatus</c>) to a burn state and a Swedish
+    /// reason. <see cref="CdBurnState.Ready"/> has an empty reason; unknown values
+    /// (invalid or unreadable, i.e. 0/negative) are treated as unsupported media —
+    /// a burn must not start on media whose state cannot be verified.
+    /// </summary>
+    internal static (CdBurnState State, string Reason) MapMediaState(int mediaState)
+        => mediaState switch
+        {
+            1 => (CdBurnState.Ready, string.Empty),                    // BLANK
+            2 => (CdBurnState.DiscFull, "Skivan kan inte skrivas till (slut på livslängd)."), // END_OF_LIFE
+            3 => (CdBurnState.DiscFull, "Skivan är full."),             // DISC_FULL
+            4 => (CdBurnState.DiscReadOnly, "Skivan är skrivskyddad."), // READ_ONLY
+            5 => (CdBurnState.NotBlank, "Skivan är inte tom – den innehåller redan data."),
+            6 => (CdBurnState.UnsupportedMedia, "Skivan stöds inte för data-CD-bränning."),
+            7 => (CdBurnState.UnsupportedMedia, "Media stöds inte av den här upptagaren."),
+            8 => (CdBurnState.NoMedia, "Ingen skiva i upptagaren."),
+            _ => (CdBurnState.UnsupportedMedia, "Media i upptagaren stöds inte för brännning."),
+        };
 }

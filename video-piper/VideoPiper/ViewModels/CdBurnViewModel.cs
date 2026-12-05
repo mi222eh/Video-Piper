@@ -147,6 +147,9 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
             _selectedDriveIndex = value;
             OnPropertyChanged(nameof(SelectedDriveIndex));
             OnPropertyChanged(nameof(SelectedDriveName));
+            OnPropertyChanged(nameof(BurnState));
+            OnPropertyChanged(nameof(BurnStateReason));
+            OnPropertyChanged(nameof(ShowBurnStateReason));
             OnPropertyChanged(nameof(CanBurn));
             BurnCommand.RefreshCanExecute();
         }
@@ -156,6 +159,31 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
         _selectedDriveIndex >= 0 && _selectedDriveIndex < _drives.Count
             ? _drives[_selectedDriveIndex].Name
             : "Välj en brännare";
+
+    /// <summary>
+    /// Burn-readiness of the selected drive (the first drive when none is
+    /// selected), derived from the IMAPI media state read during
+    /// <see cref="RefreshDrivesAsync"/>. Re-queried when the selection changes
+    /// and after every burn attempt (a finished disc is no longer blank).
+    /// </summary>
+    public CdBurnState BurnState => SelectedDriveState().State;
+
+    /// <summary>Swedish reason why burning is blocked; empty when <see cref="CdBurnState.Ready"/>.</summary>
+    public string BurnStateReason =>
+        _drives.Count == 0 ? "Ingen CD-upptagare hittades." : SelectedDriveState().Reason;
+
+    public bool ShowBurnStateReason => BurnState != CdBurnState.Ready;
+
+    private (CdBurnState State, string Reason) SelectedDriveState()
+    {
+        if (_drives.Count == 0)
+        {
+            return (CdBurnState.NoRecorder, string.Empty);
+        }
+
+        var index = _selectedDriveIndex >= 0 && _selectedDriveIndex < _drives.Count ? _selectedDriveIndex : 0;
+        return CdBurnHelpers.MapMediaState(_drives[index].MediaState);
+    }
 
     // ─── Tracks ─────────────────────────────────────────────────────────────
 
@@ -255,6 +283,9 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
                 }
                 OnPropertyChanged(nameof(SelectedDriveIndex));
                 OnPropertyChanged(nameof(SelectedDriveName));
+                OnPropertyChanged(nameof(BurnState));
+                OnPropertyChanged(nameof(BurnStateReason));
+                OnPropertyChanged(nameof(ShowBurnStateReason));
                 OnPropertyChanged(nameof(CanBurn));
                 BurnCommand.RefreshCanExecute();
             });
@@ -269,6 +300,9 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
                 OnPropertyChanged(nameof(HasDrives));
                 OnPropertyChanged(nameof(SelectedDriveIndex));
                 OnPropertyChanged(nameof(SelectedDriveName));
+                OnPropertyChanged(nameof(BurnState));
+                OnPropertyChanged(nameof(BurnStateReason));
+                OnPropertyChanged(nameof(ShowBurnStateReason));
                 OnPropertyChanged(nameof(CanBurn));
                 BurnCommand.RefreshCanExecute();
             });
@@ -338,6 +372,7 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
     private bool CanBurn =>
         _selectedIds.Count > 0
         && _selectedDriveIndex >= 0
+        && BurnState == CdBurnState.Ready
         && !_isBusy
         && _isComplete is false;
 
@@ -435,6 +470,9 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
         {
             _burnCts = null;
             cts.Dispose();
+            // The media state may have changed (a finished disc is no longer
+            // blank, a failed write may have left the disc not-blank) — re-query.
+            _ = RefreshDrivesAsync();
         }
     }
 
