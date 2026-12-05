@@ -11,6 +11,11 @@ using VideoPiper.ViewModels;
 namespace VideoPiper.Tests;
 
 [TestClass]
+// The assembly runs tests at method-level parallelism (MSTestSettings.cs). This class
+// is stateful — a static UiPoster plus one shared temp dir with fixed file names —
+// so its methods must not overlap (a concurrent test wrote a1.mp3 while this class
+// was writing the same file, and the shared static made updates race).
+[DoNotParallelize]
 public class CdBurnViewModelTests
 {
     private static string _tempDir = string.Empty;
