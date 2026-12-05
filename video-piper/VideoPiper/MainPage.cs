@@ -460,7 +460,7 @@ public sealed partial class MainPage : Page
                     .Spacing(4)
                     .Children(
                         new TextBlock().Text("Bränn CD").FontSize(17).FontWeight(FontWeights.Bold),
-                        new TextBlock().Text("Välj biblioteksljudfiler, döp skivan och bränn den via den optiska brännaren.")
+                        new TextBlock().Text("Välj biblioteksljudfiler, döp skivan och bränn en audio-CD (Red Book) som spelar i vilken CD-spelare som helst.")
                             .FontSize(12)
                             .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                     ),

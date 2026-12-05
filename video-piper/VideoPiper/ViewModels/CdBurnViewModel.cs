@@ -640,7 +640,7 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
                     },
                     new TextBlock
                     {
-                        Text = "Bränns som en ISO9660-data CD. Filerna kan visas i filhanteraren eller i en filspelare.",
+                        Text = "Bränns som en audio-CD (Red Book) som spelar i vilken CD-spelare som helst. Låtarna konverteras till 44,1 kHz / 16-bit stereo PCM.",
                         FontSize = 11,
                         Foreground = new SolidColorBrush(Colors.Gray),
                         TextWrapping = TextWrapping.Wrap

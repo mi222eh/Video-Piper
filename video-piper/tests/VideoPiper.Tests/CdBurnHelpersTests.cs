@@ -131,4 +131,99 @@ public class CdBurnHelpersTests
             Assert.AreEqual(state == CdBurnState.Ready, string.IsNullOrEmpty(reason), $"value {value}");
         }
     }
+
+    // ── Red Book (audio CD) geometry (#44) ───────────────────────────────────
+
+    [TestMethod]
+    public void MsfToLba_KnownAddresses()
+    {
+        // LBA 0 is 00:00:00 (the first user sector; the CD +150 offset is presentation-only).
+        Assert.AreEqual(0, CdBurnHelpers.MsfToLba(0, 0, 0));
+        // 01:00:00 = 60s × 75 = 4500 frames.
+        Assert.AreEqual(4500, CdBurnHelpers.MsfToLba(1, 0, 0));
+        // 00:00:01 = 75 frames.
+        Assert.AreEqual(75, CdBurnHelpers.MsfToLba(0, 1, 0));
+    }
+
+    [TestMethod]
+    public void MsfToLba_Negative_ReturnsMinusOne()
+    {
+        Assert.AreEqual(-1, CdBurnHelpers.MsfToLba(-1, 0, 0));
+        Assert.AreEqual(-1, CdBurnHelpers.MsfToLba(0, -1, 0));
+        Assert.AreEqual(-1, CdBurnHelpers.MsfToLba(0, 0, -1));
+    }
+
+    [TestMethod]
+    public void LbaToMsf_RoundTrips_MsfToLba()
+    {
+        foreach (var (m, s, f) in new[] { (0, 0, 0), (1, 0, 0), (3, 30, 37), (10, 5, 74) })
+        {
+            var lba = CdBurnHelpers.MsfToLba(m, s, f);
+            var (rm, rs, rf) = CdBurnHelpers.LbaToMsf(lba);
+            Assert.AreEqual(m, rm, $"minute for {m}:{s}:{f}");
+            Assert.AreEqual(s, rs, $"second for {m}:{s}:{f}");
+            Assert.AreEqual(f, rf, $"frame for {m}:{s}:{f}");
+        }
+    }
+
+    [TestMethod]
+    public void LbaToMsf_Negative_ClampsToZero()
+    {
+        var (m, s, f) = CdBurnHelpers.LbaToMsf(-100);
+        Assert.AreEqual(0, m);
+        Assert.AreEqual(0, s);
+        Assert.AreEqual(0, f);
+    }
+
+    [TestMethod]
+    public void FormatCdTime_KnownValues()
+    {
+        // LBA 0 → 00:00:00 → "00:00"
+        Assert.AreEqual("00:00", CdBurnHelpers.FormatCdTime(0));
+        // LBA 4500 → 60s → "01:00"
+        Assert.AreEqual("01:00", CdBurnHelpers.FormatCdTime(4500));
+    }
+
+    [TestMethod]
+    public void ComputeTrackLayout_GaplessStartsAtZero()
+    {
+        var frames = new[] { 75, 150, 300 };
+        var total = CdBurnHelpers.ComputeTrackLayout(frames, out var starts, out var ends);
+        Assert.AreEqual(525, total);
+        CollectionAssert.AreEqual(new[] { 0, 75, 225 }, starts.ToList());
+        CollectionAssert.AreEqual(new[] { 75, 225, 525 }, ends.ToList());
+    }
+
+    [TestMethod]
+    public void ComputeTrackLayout_Empty_IsZero()
+    {
+        var total = CdBurnHelpers.ComputeTrackLayout(Array.Empty<int>(), out var starts, out var ends);
+        Assert.AreEqual(0, total);
+        Assert.AreEqual(0, starts.Count);
+        Assert.AreEqual(0, ends.Count);
+    }
+
+    [TestMethod]
+    public void AudioFitsOnMedia_Boundary()
+    {
+        var frames = new[] { 100, 100 };
+        Assert.IsTrue(CdBurnHelpers.AudioFitsOnMedia(frames, 200));
+        Assert.IsFalse(CdBurnHelpers.AudioFitsOnMedia(frames, 199));
+        Assert.IsTrue(CdBurnHelpers.AudioFitsOnMedia(Array.Empty<int>(), 0));
+    }
+
+    [TestMethod]
+    public void TrackProgress_ClampsAndFields()
+    {
+        var p = CdBurnHelpers.TrackProgress(2, 5, "Låt 3.mp3", 150.0, "Skriver…");
+        Assert.AreEqual(2, p.CompletedFiles);
+        Assert.AreEqual(5, p.TotalFiles);
+        Assert.AreEqual("Låt 3.mp3", p.CurrentFile);
+        Assert.AreEqual(100.0, p.Percent); // clamped
+        Assert.AreEqual("Skriver…", p.Phase);
+
+        var q = CdBurnHelpers.TrackProgress(-1, 5, "x", -5.0, "Förbereder…");
+        Assert.AreEqual(0, q.CompletedFiles); // clamped to 0
+        Assert.AreEqual(0.0, q.Percent);      // clamped to 0
+    }
 }
