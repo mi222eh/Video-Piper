@@ -97,4 +97,38 @@ public class CdBurnHelpersTests
 
         Assert.IsFalse(CdBurnHelpers.HasEnoughFreeSpace(temp, free + 1));
     }
+
+    [TestMethod]
+    public void MapMediaState_KnownValues_MapToExpectedStates()
+    {
+        Assert.AreEqual(CdBurnState.Ready, CdBurnHelpers.MapMediaState(1).State);
+        Assert.AreEqual(CdBurnState.DiscFull, CdBurnHelpers.MapMediaState(2).State);
+        Assert.AreEqual(CdBurnState.DiscFull, CdBurnHelpers.MapMediaState(3).State);
+        Assert.AreEqual(CdBurnState.DiscReadOnly, CdBurnHelpers.MapMediaState(4).State);
+        Assert.AreEqual(CdBurnState.NotBlank, CdBurnHelpers.MapMediaState(5).State);
+        Assert.AreEqual(CdBurnState.UnsupportedMedia, CdBurnHelpers.MapMediaState(6).State);
+        Assert.AreEqual(CdBurnState.UnsupportedMedia, CdBurnHelpers.MapMediaState(7).State);
+        Assert.AreEqual(CdBurnState.NoMedia, CdBurnHelpers.MapMediaState(8).State);
+    }
+
+    [TestMethod]
+    public void MapMediaState_UnknownValues_AreBlockedWithReason()
+    {
+        foreach (var value in new[] { 0, 99, -1, int.MaxValue })
+        {
+            var (state, reason) = CdBurnHelpers.MapMediaState(value);
+            Assert.AreEqual(CdBurnState.UnsupportedMedia, state, $"value {value}");
+            Assert.IsFalse(string.IsNullOrWhiteSpace(reason), $"value {value}");
+        }
+    }
+
+    [TestMethod]
+    public void MapMediaState_OnlyReady_HasEmptyReason()
+    {
+        foreach (var value in new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, -1, 99 })
+        {
+            var (state, reason) = CdBurnHelpers.MapMediaState(value);
+            Assert.AreEqual(state == CdBurnState.Ready, string.IsNullOrEmpty(reason), $"value {value}");
+        }
+    }
 }

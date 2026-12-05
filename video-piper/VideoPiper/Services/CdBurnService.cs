@@ -6,7 +6,29 @@ using System.Runtime.InteropServices.ComTypes;
 namespace VideoPiper.Services;
 
 /// <summary>A CD/DVD drive that can be used to burn a disc.</summary>
-public sealed record CdBurnDriveInfo(int Index, string Name);
+/// <param name="MediaState">
+/// IMAPI <c>IMAPI_FORMAT2_DATA_MEDIA_STATE</c> value (1 = blank … 8 = no media);
+/// -1 when the state could not be read. Mapped to <see cref="CdBurnState"/> by
+/// <c>CdBurnHelpers.MapMediaState</c>.
+/// </param>
+public sealed record CdBurnDriveInfo(int Index, string Name, int MediaState);
+
+/// <summary>
+/// Burn-readiness of the drive/media, shown with a Swedish reason while not
+/// <see cref="Ready"/>. Derived from the IMAPI media state (see
+/// <c>CdBurnHelpers.MapMediaState</c>); the service's pre-flight check remains
+/// the authoritative validation at burn start.
+/// </summary>
+public enum CdBurnState
+{
+    NoRecorder,
+    NoMedia,
+    UnsupportedMedia,
+    DiscFull,
+    DiscReadOnly,
+    NotBlank,
+    Ready,
+}
 
 /// <summary>
 /// Progress of a burn: overall percent (0-100), a short Swedish phase label, the
@@ -90,7 +112,25 @@ public sealed class CdBurnService : ICdBurnService
                     }
 
                     var name = FirstNonEmpty(r.ProductId, r.VolumeName) ?? recorderId.Trim();
-                    drives.Add(new CdBurnDriveInfo(i, name));
+
+                    // Read the media state up front (IMAPI_FORMAT2_DATA_MEDIA_STATE)
+                    // so the UI can show a per-state reason before any burn starts.
+                    // A drive whose state cannot be read is offered but blocked
+                    // (unknown media must not be burned).
+                    int mediaState = -1;
+                    try
+                    {
+                        var fmt = new MsftDiscFormat2Data();
+                        fmt.Recorder = r;
+                        fmt.ClientName = "Video Piper";
+                        mediaState = fmt.CurrentMediaStatus;
+                    }
+                    catch
+                    {
+                        // Unknown state — the VM blocks the burn with a reason.
+                    }
+
+                    drives.Add(new CdBurnDriveInfo(i, name, mediaState));
                 }
                 catch
                 {
