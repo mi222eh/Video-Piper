@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using VideoPiper.Services;
 
@@ -64,5 +65,36 @@ public class CdBurnHelpersTests
     public void FormatFileSize_Gigabyte_Returns1DecimalGB()
     {
         Assert.AreEqual("1,4 GB", CdBurnHelpers.FormatFileSize(1474927552));
+    }
+
+    [TestMethod]
+    public void GetAvailableFreeSpace_TempDrive_ReturnsNonNegative()
+    {
+        var free = CdBurnHelpers.GetAvailableFreeSpace(Path.GetTempPath());
+
+        Assert.IsNotNull(free, "the temp drive should be readable in a test environment");
+        Assert.IsTrue(free!.Value >= 0);
+    }
+
+    [TestMethod]
+    public void HasEnoughFreeSpace_ZeroRequired_ReturnsTrue()
+    {
+        Assert.IsTrue(CdBurnHelpers.HasEnoughFreeSpace(Path.GetTempPath(), 0));
+    }
+
+    [TestMethod]
+    public void HasEnoughFreeSpace_OneByte_ReturnsTrue()
+    {
+        // Any usable test drive has at least one byte free.
+        Assert.IsTrue(CdBurnHelpers.HasEnoughFreeSpace(Path.GetTempPath(), 1));
+    }
+
+    [TestMethod]
+    public void HasEnoughFreeSpace_BeyondFreeSpace_ReturnsFalse()
+    {
+        var temp = Path.GetTempPath();
+        var free = new DriveInfo(new DirectoryInfo(temp).Root.FullName).AvailableFreeSpace;
+
+        Assert.IsFalse(CdBurnHelpers.HasEnoughFreeSpace(temp, free + 1));
     }
 }
