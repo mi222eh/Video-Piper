@@ -24,7 +24,8 @@ public sealed partial class MainPage : Page
     private readonly LibraryViewModel _libraryVm;
     private readonly SettingsViewModel _settingsVm;
     private readonly CdBurnViewModel _burnVm;
-    private readonly TextBox? _searchBox;
+    // Not readonly: assigned when the library view is first built (lazy mode init, #40).
+    private TextBox? _searchBox;
 
     public MainPage()
     {
@@ -37,11 +38,14 @@ public sealed partial class MainPage : Page
         _settingsVm = App.Host.Services.GetRequiredService<SettingsViewModel>();
         _burnVm = App.Host.Services.GetRequiredService<CdBurnViewModel>();
 
-        _simpleView = BuildSimpleView(_simpleVm);
-        _libraryView = BuildLibraryView(_libraryVm, out var searchBox);
-        _searchBox = searchBox;
-        _burnView = BuildBurnView(_burnVm);
-        _settingsView = BuildSettingsView(_settingsVm);
+        // Lazy mode init (#40): the views are empty slots until their mode is
+        // first activated - SyncModeViews builds the content and starts the
+        // view model's work on first use, so startup no longer touches IMAPI2
+        // or the library collection for modes that are not shown.
+        _simpleView = new Grid();
+        _libraryView = new Grid();
+        _burnView = new Grid();
+        _settingsView = new Grid();
 
         var viewHost = new Grid()
             .Children(
@@ -100,9 +104,11 @@ public sealed partial class MainPage : Page
         SyncModeViews();
         _shell.PropertyChanged += OnShellPropertyChanged;
 
+        // MainViewModel's init stays eager: it applies the persisted theme,
+        // which must be in place before any view is shown. The library and
+        // burn view models start their work when their mode is first
+        // activated (#40).
         _ = _simpleVm.InitializeAsync();
-        _ = _libraryVm.InitializeAsync();
-        _ = _burnVm.InitializeAsync();
     }
 
     private void OnShellPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -117,6 +123,7 @@ public sealed partial class MainPage : Page
     {
         if (_shell.SettingsOpen)
         {
+            EnsureSettingsViewBuilt();
             _simpleView.Visibility = Visibility.Collapsed;
             _libraryView.Visibility = Visibility.Collapsed;
             _burnView.Visibility = Visibility.Collapsed;
@@ -124,10 +131,65 @@ public sealed partial class MainPage : Page
             return;
         }
 
+        if (_shell.IsSimple)
+        {
+            EnsureSimpleViewBuilt();
+        }
+        else if (_shell.IsLibrary)
+        {
+            EnsureLibraryViewBuilt();
+        }
+        else if (_shell.IsBurn)
+        {
+            EnsureBurnViewBuilt();
+        }
+
         _simpleView.Visibility = _shell.IsSimple ? Visibility.Visible : Visibility.Collapsed;
         _libraryView.Visibility = _shell.IsLibrary ? Visibility.Visible : Visibility.Collapsed;
         _burnView.Visibility = _shell.IsBurn ? Visibility.Visible : Visibility.Collapsed;
         _settingsView.Visibility = Visibility.Collapsed;
+    }
+
+    // Lazy mode init (#40): a mode's view content is built the first time the
+    // mode is activated (empty slot -> built exactly once), and that mode's
+    // view model starts its work only then.
+
+    private void EnsureSimpleViewBuilt()
+    {
+        if (_simpleView.Children.Count == 0)
+        {
+            _simpleView.Children.Add(BuildSimpleView(_simpleVm));
+            // MainViewModel.InitializeAsync runs from the constructor (it
+            // applies the persisted theme), so only the view is built here.
+        }
+    }
+
+    private void EnsureLibraryViewBuilt()
+    {
+        if (_libraryView.Children.Count == 0)
+        {
+            _libraryView.Children.Add(BuildLibraryView(_libraryVm, out var searchBox));
+            _searchBox = searchBox;
+            _ = _libraryVm.InitializeAsync();
+        }
+    }
+
+    private void EnsureBurnViewBuilt()
+    {
+        if (_burnView.Children.Count == 0)
+        {
+            _burnView.Children.Add(BuildBurnView(_burnVm));
+            _ = _burnVm.InitializeAsync();
+        }
+    }
+
+    private void EnsureSettingsViewBuilt()
+    {
+        if (_settingsView.Children.Count == 0)
+        {
+            _settingsView.Children.Add(BuildSettingsView(_settingsVm));
+            _ = _settingsVm.InitializeAsync();
+        }
     }
 
     /// <summary>Attaches a tooltip. Icon-only controls must explain themselves on hover.</summary>
