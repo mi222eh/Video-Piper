@@ -29,6 +29,7 @@
         <converters:StringToImageSourceConverter x:Key="StringToImageSource"/>
         <converters:BooleanToBrushConverter x:Key="AccentBrushWhenTrue"/>
         <converters:BurnCheckGlyphConverter x:Key="BurnCheckGlyph"/>
+        <converters:RowNameConverter x:Key="RowName"/>
 
 
         <DataTemplate x:Key="LibraryItemTemplate">

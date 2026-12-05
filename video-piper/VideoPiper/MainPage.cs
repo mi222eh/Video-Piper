@@ -1,6 +1,8 @@
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+// WinUI 3 keeps the live-region enum in the Automation.Peers namespace (not LiveSettingState).
+using AutomationLiveSetting = Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Media;
@@ -22,6 +24,7 @@ public sealed partial class MainPage : Page
     private readonly LibraryViewModel _libraryVm;
     private readonly SettingsViewModel _settingsVm;
     private readonly CdBurnViewModel _burnVm;
+    private readonly TextBox? _searchBox;
 
     public MainPage()
     {
@@ -35,7 +38,8 @@ public sealed partial class MainPage : Page
         _burnVm = App.Host.Services.GetRequiredService<CdBurnViewModel>();
 
         _simpleView = BuildSimpleView(_simpleVm);
-        _libraryView = BuildLibraryView(_libraryVm);
+        _libraryView = BuildLibraryView(_libraryVm, out var searchBox);
+        _searchBox = searchBox;
         _burnView = BuildBurnView(_burnVm);
         _settingsView = BuildSettingsView(_settingsVm);
 
@@ -60,6 +64,38 @@ public sealed partial class MainPage : Page
         this
             .Background(ThemeResource.Get<Brush>("VpPageBackgroundBrush"))
             .Content(root);
+
+        // Global keyboard accelerators (#52): work regardless of focus, so keyboard-only
+        // users reach search, the queue panel, settings and the theme without hunting for
+        // buttons. Each also has an AccessKey (Alt+letter) on its on-screen control.
+        var searchAccelerator = new KeyboardAccelerator { Key = Windows.System.VirtualKey.F, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        searchAccelerator.Invoked += (_, e) =>
+        {
+            _searchBox?.Focus(FocusState.Programmatic);
+            e.Handled = true;
+        };
+        var queueAccelerator = new KeyboardAccelerator { Key = Windows.System.VirtualKey.Q, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        queueAccelerator.Invoked += (_, e) =>
+        {
+            _libraryVm.ToggleQueuePanelCommand.Execute(null);
+            e.Handled = true;
+        };
+        var settingsAccelerator = new KeyboardAccelerator { Key = Windows.System.VirtualKey.I, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        settingsAccelerator.Invoked += (_, e) =>
+        {
+            _shell.ToggleSettingsCommand.Execute(null);
+            e.Handled = true;
+        };
+        var themeAccelerator = new KeyboardAccelerator { Key = Windows.System.VirtualKey.T, Modifiers = Windows.System.VirtualKeyModifiers.Control };
+        themeAccelerator.Invoked += (_, e) =>
+        {
+            _shell.ToggleThemeCommand.Execute(null);
+            e.Handled = true;
+        };
+        KeyboardAccelerators.Add(searchAccelerator);
+        KeyboardAccelerators.Add(queueAccelerator);
+        KeyboardAccelerators.Add(settingsAccelerator);
+        KeyboardAccelerators.Add(themeAccelerator);
 
         SyncModeViews();
         _shell.PropertyChanged += OnShellPropertyChanged;
@@ -156,6 +192,8 @@ public sealed partial class MainPage : Page
 
         var refreshDrivesButton = WithTip(
             new Button()
+                .MinHeight(32) // target size: compact tier (a11y #54)
+                .MinWidth(32)
                 .Padding(new Thickness(8, 6, 8, 6))
                 .CornerRadius(new CornerRadius(6))
                 .Command(x => x.Binding(() => vm.RefreshDrivesCommand))
@@ -166,7 +204,11 @@ public sealed partial class MainPage : Page
         var trackList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.Tracks))
             .IsItemClickEnabled(true)
-            .SelectionMode(ListViewSelectionMode.None)
+            // Single (not None): with None, keyboard focus can never select a row, so the
+            // KeyDown activation below (and arrow-key navigation) would have nothing to act
+            // on. Single lets arrow keys move the selection; the row card's own background
+            // keeps the selection highlight from showing through.
+            .SelectionMode(ListViewSelectionMode.Single)
             .MaxHeight(320);
         trackList.ItemTemplate = Application.Current.Resources["BurnTrackTemplate"] as DataTemplate;
         trackList.ItemClick += (_, e) =>
@@ -174,6 +216,18 @@ public sealed partial class MainPage : Page
             if (e.ClickedItem is BurnTrackItem item)
             {
                 vm.ToggleTrackCommand.Execute(item.Id);
+            }
+        };
+        // Keyboard activation (#52): Enter/Space toggles the focused row, same as a click.
+        trackList.KeyDown += (_, e) =>
+        {
+            if (e.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
+            {
+                if (trackList.SelectedItem is BurnTrackItem item)
+                {
+                    vm.ToggleTrackCommand.Execute(item.Id);
+                    e.Handled = true;
+                }
             }
         };
 
@@ -202,6 +256,15 @@ public sealed partial class MainPage : Page
             .Height(16)
             .IsActive(x => x.Binding(() => vm.IsBusy));
 
+        // Phase as a Polite live region (#55): the visible ProgressText embeds the percent
+        // (which changes every tick), so the live region binds to the phase-only text on a
+        // transparent element — screen readers announce the phase change once, never the
+        // per-tick percent. Opacity 0 keeps the element in the automation tree.
+        var progressPhaseLive = new TextBlock()
+            .Text(x => x.Binding(() => vm.ProgressPhase))
+            .Opacity(0);
+        AutomationProperties.SetLiveSetting(progressPhaseLive, AutomationLiveSetting.Polite);
+
         var progressCard = new Border()
             .CornerRadius(new CornerRadius(8))
             .Padding(new Thickness(12, 10, 12, 10))
@@ -219,6 +282,7 @@ public sealed partial class MainPage : Page
                     .ColumnSpacing(10)
                     .VerticalAlignment(VerticalAlignment.Center)
                     .Children(
+                        progressPhaseLive,
                         progressRing.Grid(column: 0).VerticalAlignment(VerticalAlignment.Center),
                         new StackPanel()
                             .Grid(column: 1)
@@ -255,6 +319,12 @@ public sealed partial class MainPage : Page
                     )
             );
 
+        var resultText = new TextBlock()
+            .Text(x => x.Binding(() => vm.IsSuccess).Convert(s => s ? "CD:en är färdig!" : "Brännningen misslyckades"))
+            .FontSize(14)
+            .FontWeight(FontWeights.SemiBold);
+        AutomationProperties.SetLiveSetting(resultText, AutomationLiveSetting.Assertive);
+
         var resultCard = new Border()
             .CornerRadius(new CornerRadius(8))
             .Padding(new Thickness(12, 10, 12, 10))
@@ -289,10 +359,9 @@ public sealed partial class MainPage : Page
                             .Spacing(2)
                             .VerticalAlignment(VerticalAlignment.Center)
                             .Children(
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => vm.IsSuccess).Convert(s => s ? "CD:en är färdig!" : "Brännningen misslyckades"))
-                                    .FontSize(14)
-                                    .FontWeight(FontWeights.SemiBold),
+                                // Assertive live region (#55): the outcome (done/failed) must
+                                // be announced immediately, not queued behind polite speech.
+                                resultText,
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.Error).Convert(e => string.IsNullOrEmpty(e) ? string.Empty : e))
                                     .FontSize(12)
@@ -301,6 +370,7 @@ public sealed partial class MainPage : Page
                             ),
                         new Button()
                             .Grid(column: 2)
+                            .MinHeight(40) // target size: default tier (a11y #54)
                             .Padding(new Thickness(12, 8, 12, 8))
                             .CornerRadius(new CornerRadius(6))
                             .Command(x => x.Binding(() => vm.ResetCommand))
@@ -405,6 +475,7 @@ public sealed partial class MainPage : Page
                             .Spacing(6)
                             .Children(
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(10, 7, 10, 7))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.SelectAllCommand))
@@ -413,6 +484,7 @@ public sealed partial class MainPage : Page
                                             .Children(new FontIcon().Glyph("\uE73E").FontSize(11), new TextBlock().Text("Välj alla").FontSize(12))
                                     ),
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(10, 7, 10, 7))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.DeselectAllCommand))
@@ -421,6 +493,7 @@ public sealed partial class MainPage : Page
                                             .Children(new FontIcon().Glyph("\uE73F").FontSize(11), new TextBlock().Text("Rensa").FontSize(12))
                                     ),
                                 new Button()
+                                    .MinHeight(48) // target size: primary tier — the burn CTA (a11y #54)
                                     .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
                                     .Padding(new Thickness(14, 7, 14, 7))
                                     .CornerRadius(new CornerRadius(6))
@@ -430,6 +503,7 @@ public sealed partial class MainPage : Page
                                             .Children(new FontIcon().Glyph("\uE8D6").FontSize(13), new TextBlock().Text("Bränn").FontSize(13).FontWeight(FontWeights.SemiBold))
                                     ),
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(10, 7, 10, 7))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.CancelBurnCommand))
@@ -490,7 +564,7 @@ public sealed partial class MainPage : Page
             );
     }
 
-    private static Grid BuildLibraryView(LibraryViewModel vm)
+    private static Grid BuildLibraryView(LibraryViewModel vm, out TextBox searchBox)
     {
         var rootGrid = new Grid()
             .DataContext(vm)
@@ -501,7 +575,7 @@ public sealed partial class MainPage : Page
 
         rootGrid.Children(
             BuildLibrarySidebar(vm).Grid(column: 0),
-            BuildLibraryMainContent(vm).Grid(column: 1)
+            BuildLibraryMainContent(vm, out searchBox).Grid(column: 1)
         );
 
         return rootGrid;
@@ -526,23 +600,24 @@ public sealed partial class MainPage : Page
                             .Grid(row: 0)
                             .Spacing(4)
                             .Children(
-                                // Section header: UTFORSKA
+                                // Section header: UTFORSKA (secondary, not tertiary:
+                                // tertiary text fails WCAG AA for readable text in light mode).
                                 new TextBlock()
                                     .Text("UTFORSKA")
                                     .FontSize(12)
                                     .FontWeight(FontWeights.SemiBold)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                                     .Margin(new Thickness(8, 6, 0, 4)),
 
                                 // Item: YouTube-sökning
                                 BuildSidebarItem(vm, "YouTube-sökning", "\uE721", LibrarySidebarSection.YouTubeSearch, null),
 
-                                // Section header: DITT BIBLIOTEK
+                                // Section header: DITT BIBLIOTEK (secondary, not tertiary).
                                 new TextBlock()
                                     .Text("DITT BIBLIOTEK")
                                     .FontSize(12)
                                     .FontWeight(FontWeights.SemiBold)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                                     .Margin(new Thickness(8, 16, 0, 4)),
 
                                 // Item: Alla filer
@@ -635,28 +710,31 @@ public sealed partial class MainPage : Page
                             .Spacing(4)
                             .Children(
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(8, 4, 8, 4))
                                     .CornerRadius(new CornerRadius(4))
                                     .Command(x => x.Binding(() => vm.BrowseCommand))
                                     .Content(new TextBlock().Text("Byt").FontSize(12)),
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(8, 4, 8, 4))
                                     .CornerRadius(new CornerRadius(4))
                                     .Command(x => x.Binding(() => vm.OpenRootFolderCommand))
                                     .Content(new TextBlock().Text("Öppna").FontSize(12)),
                                 WithTip(
                                     new Button()
+                                        .MinHeight(32) // target size: compact tier (a11y #54)
                                         .Padding(new Thickness(8, 4, 8, 4))
                                         .CornerRadius(new CornerRadius(4))
                                         .Command(x => x.Binding(() => vm.ResyncCommand))
-                                        .Content(new FontIcon().Glyph("\uE895").FontSize(10)),
+                                        .Content(new FontIcon().Glyph("\uE895").FontSize(12)),
                                     "Synchronisera biblioteket")
                             )
                     )
             );
     }
 
-    private static Grid BuildLibraryMainContent(LibraryViewModel vm)
+    private static Grid BuildLibraryMainContent(LibraryViewModel vm, out TextBox searchBox)
     {
         return new Grid()
             .Padding(new Thickness(16, 16, 16, 16))
@@ -678,7 +756,7 @@ public sealed partial class MainPage : Page
                     )
                     .RowSpacing(12)
                     .Children(
-                        BuildSearchBoxRow(vm).Grid(row: 0),
+                        BuildSearchBoxRow(vm, out searchBox).Grid(row: 0),
                         new Grid()
                             .Grid(row: 1)
                             .Children(
@@ -721,9 +799,10 @@ public sealed partial class MainPage : Page
             );
     }
 
-    private static UIElement BuildSearchBoxRow(LibraryViewModel vm)
+    private static UIElement BuildSearchBoxRow(LibraryViewModel vm, out TextBox searchBox)
     {
-        var searchBox = new TextBox()
+        searchBox = new TextBox()
+            .MinHeight(48) // target size: primary tier, matches the Sök button (a11y #54)
             .PlaceholderText("Sök på YouTube...")
             .FontSize(13)
             .Padding(new Thickness(12, 9, 12, 9))
@@ -762,6 +841,8 @@ public sealed partial class MainPage : Page
                 // Search / download button — label reflects whether the box holds a URL or a query
                 new Button()
                     .Grid(column: 1)
+                    .MinHeight(48) // target size: primary tier (a11y #54)
+                    .AccessKey("s")
                     .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
                     .Padding(new Thickness(12, 9, 12, 9))
                     .CornerRadius(new CornerRadius(8))
@@ -784,10 +865,12 @@ public sealed partial class MainPage : Page
                         new TextBlock()
                             .Text("Format")
                             .FontSize(12)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush"))
+                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
                             .HorizontalAlignment(HorizontalAlignment.Center),
                         WithTip(
                             new Button()
+                                .MinHeight(32) // target size: compact tier (a11y #54)
+                                .AccessKey("f")
                                 .Padding(new Thickness(10, 6, 10, 6))
                                 .CornerRadius(new CornerRadius(8))
                                 .Command(new RelayCommand(() => { vm.Kind = vm.Kind == MediaKind.Audio ? MediaKind.Video : MediaKind.Audio; return Task.CompletedTask; }))
@@ -804,6 +887,8 @@ public sealed partial class MainPage : Page
                 // Paste button
                 new Button()
                     .Grid(column: 3)
+                    .MinHeight(40) // target size: default tier (a11y #54)
+                    .AccessKey("k")
                     .Padding(new Thickness(10, 9, 10, 9))
                     .CornerRadius(new CornerRadius(8))
                     .Command(x => x.Binding(() => vm.PasteCommand))
@@ -850,7 +935,9 @@ public sealed partial class MainPage : Page
         var localList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.LocalSearchResults))
             .IsItemClickEnabled(true)
-            .SelectionMode(ListViewSelectionMode.None)
+            // Single (not None): the KeyDown handler below activates SelectedItem, which is
+            // never set under SelectionMode.None — the keyboard path would be a no-op.
+            .SelectionMode(ListViewSelectionMode.Single)
             .MaxHeight(220);
         localList.ItemTemplate = Application.Current.Resources["LibraryItemTemplate"] as DataTemplate;
         localList.ItemClick += (_, e) =>
@@ -971,6 +1058,11 @@ public sealed partial class MainPage : Page
     /// </summary>
     private static Border BuildSearchDetailPage(LibraryViewModel vm)
     {
+        var detailErrorText = new TextBlock()
+            .Text(x => x.Binding(() => vm.SelectedSearchDetailError))
+            .FontSize(12)
+            .TextWrapping(TextWrapping.Wrap);
+        AutomationProperties.SetLiveSetting(detailErrorText, AutomationLiveSetting.Assertive);
         var thumbnail = new Border()
             .Width(220)
             .Height(124)
@@ -1047,6 +1139,7 @@ public sealed partial class MainPage : Page
             );
 
         var playButton = new Button()
+            .MinHeight(48) // target size: primary tier — the media page CTA (a11y #54)
             .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(8))
@@ -1060,6 +1153,7 @@ public sealed partial class MainPage : Page
             );
 
         var streamButton = new Button()
+            .MinHeight(40) // target size: default tier (a11y #54)
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(8))
             .Command(x => x.Binding(() => vm.StreamSearchResultCommand))
@@ -1075,6 +1169,7 @@ public sealed partial class MainPage : Page
 #endif
 
         var audioButton = new Button()
+            .MinHeight(40) // target size: default tier (a11y #54)
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(8))
             .Command(x => x.Binding(() => vm.DownloadSearchResultAudioCommand))
@@ -1087,6 +1182,7 @@ public sealed partial class MainPage : Page
             );
 
         var videoButton = new Button()
+            .MinHeight(40) // target size: default tier (a11y #54)
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(8))
             .Command(x => x.Binding(() => vm.DownloadSearchResultVideoCommand))
@@ -1143,12 +1239,8 @@ public sealed partial class MainPage : Page
                                     .BorderBrush(ThemeResource.Get<Brush>("VpErrorBorderBrush"))
                                     .BorderThickness(new Thickness(1))
                                     .Visibility(x => x.Binding(() => vm.SelectedSearchDetailError).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
-                                    .Child(
-                                        new TextBlock()
-                                            .Text(x => x.Binding(() => vm.SelectedSearchDetailError))
-                                            .FontSize(12)
-                                            .TextWrapping(TextWrapping.Wrap)
-                                    ),
+                                    // Assertive live region (#55): a fetch failure is a failure surface.
+                                    .Child(detailErrorText),
                                 // Description last: the long, scrollable content.
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.SelectedSearchResult).Convert(r => r?.Description ?? string.Empty))
@@ -1199,6 +1291,7 @@ public sealed partial class MainPage : Page
                 // Retry failed (failed section only)
                 new Button()
                     .Grid(column: 1)
+                    .MinHeight(40) // target size: default tier (a11y #54)
                     .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
                     .Padding(new Thickness(10, 6, 10, 6))
                     .CornerRadius(new CornerRadius(6))
@@ -1255,6 +1348,7 @@ public sealed partial class MainPage : Page
 
         // Search CTA (hidden in the failed section, which offers a retry instead)
         var emptySearchCta = new Button()
+            .MinHeight(48) // target size: primary tier — empty-state CTA (a11y #54)
             .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
@@ -1271,6 +1365,7 @@ public sealed partial class MainPage : Page
 
         // Retry CTA (failed section only)
         var emptyRetryCta = new Button()
+            .MinHeight(48) // target size: primary tier — empty-state CTA (a11y #54)
             .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
@@ -1338,6 +1433,15 @@ public sealed partial class MainPage : Page
 
     private static Border BuildErrorCard(MainViewModel vm)
     {
+        // Assertive live region (#55): a download failure is a failure surface — announced
+        // immediately, not queued behind polite speech.
+        var errorText = new TextBlock()
+            .Text(x => x.Binding(() => vm.Error))
+            .FontSize(12)
+            .TextWrapping(TextWrapping.Wrap)
+            .VerticalAlignment(VerticalAlignment.Center);
+        AutomationProperties.SetLiveSetting(errorText, AutomationLiveSetting.Assertive);
+
         return new Border()
             .CornerRadius(new CornerRadius(10))
             .Padding(new Thickness(14, 10, 14, 10))
@@ -1355,11 +1459,7 @@ public sealed partial class MainPage : Page
                             .FontSize(16)
                             .Foreground(ThemeResource.Get<Brush>("VpErrorBrush"))
                             .VerticalAlignment(VerticalAlignment.Center),
-                        new TextBlock()
-                            .Text(x => x.Binding(() => vm.Error))
-                            .FontSize(12)
-                            .TextWrapping(TextWrapping.Wrap)
-                            .VerticalAlignment(VerticalAlignment.Center)
+                        errorText
                     )
             );
     }
@@ -1367,6 +1467,13 @@ public sealed partial class MainPage : Page
 
     private static Border BuildLibraryErrorCard(LibraryViewModel vm)
     {
+        var errorText = new TextBlock()
+            .Text(x => x.Binding(() => vm.Error))
+            .FontSize(12)
+            .TextWrapping(TextWrapping.Wrap)
+            .VerticalAlignment(VerticalAlignment.Center);
+        AutomationProperties.SetLiveSetting(errorText, AutomationLiveSetting.Assertive);
+
         return new Border()
             .CornerRadius(new CornerRadius(8))
             .Padding(new Thickness(12, 6, 12, 6))
@@ -1389,14 +1496,13 @@ public sealed partial class MainPage : Page
                             .VerticalAlignment(VerticalAlignment.Center)
                             .Children(
                                 new FontIcon().Glyph("\uE783").FontSize(13).Foreground(ThemeResource.Get<Brush>("VpErrorBrush")),
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => vm.Error))
-                                    .FontSize(12)
-                                    .TextWrapping(TextWrapping.Wrap)
-                                    .VerticalAlignment(VerticalAlignment.Center)
+                                // Assertive live region (#55): a download failure is a
+                                // failure surface — announced immediately.
+                                errorText
                             ),
                         new Button()
                             .Grid(column: 1)
+                            .MinHeight(32) // target size: compact tier (a11y #54)
                             .Padding(new Thickness(10, 6, 10, 6))
                             .CornerRadius(new CornerRadius(4))
                             .Margin(new Thickness(8, 0, 0, 0))
@@ -1408,11 +1514,13 @@ public sealed partial class MainPage : Page
                         WithTip(
                             new Button()
                                 .Grid(column: 2)
+                                .MinHeight(32) // target size: compact tier (a11y #54)
+                                .MinWidth(32)
                                 .Padding(new Thickness(8, 4, 8, 4))
                                 .CornerRadius(new CornerRadius(4))
                                 .Margin(new Thickness(6, 0, 0, 0))
                                 .Command(x => x.Binding(() => vm.ClearErrorCommand))
-                                .Content(new FontIcon().Glyph("\uE711").FontSize(10)),
+                                .Content(new FontIcon().Glyph("\uE711").FontSize(12)),
                             "Dölj meddelandet")
                     )
             );
@@ -1420,6 +1528,23 @@ public sealed partial class MainPage : Page
 
     private static Border BuildLibraryProgressCard(LibraryViewModel vm)
     {
+        // Polite live region (#55): JobTitle changes once per queued job, so it is safe to
+        // announce — the percent bar beside it is not a live region (per-tick updates would
+        // storm the screen reader).
+        var jobTitle = new TextBlock()
+            .Text(x => x.Binding(() => vm.JobTitle))
+            .FontSize(12)
+            .FontWeight(FontWeights.SemiBold)
+            .TextTrimming(TextTrimming.CharacterEllipsis)
+            .VerticalAlignment(VerticalAlignment.Center);
+        AutomationProperties.SetLiveSetting(jobTitle, AutomationLiveSetting.Polite);
+
+        var queueCountText = new TextBlock()
+            .Text(x => x.Binding(() => vm.QueueCount).Convert(n => $"{n} i kön"))
+            .FontSize(12)
+            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"));
+        AutomationProperties.SetLiveSetting(queueCountText, AutomationLiveSetting.Polite);
+
         return new Border()
             .CornerRadius(new CornerRadius(8))
             .Padding(new Thickness(12, 8, 12, 8))
@@ -1452,12 +1577,7 @@ public sealed partial class MainPage : Page
                                             .Height(14)
                                             .IsActive(true)
                                             .VerticalAlignment(VerticalAlignment.Center),
-                                        new TextBlock()
-                                            .Text(x => x.Binding(() => vm.JobTitle))
-                                            .FontSize(12)
-                                            .FontWeight(FontWeights.SemiBold)
-                                            .TextTrimming(TextTrimming.CharacterEllipsis)
-                                            .VerticalAlignment(VerticalAlignment.Center)
+                                        jobTitle
                                     ),
                                 new StackPanel()
                                     .Grid(column: 1)
@@ -1470,20 +1590,17 @@ public sealed partial class MainPage : Page
                                             .CornerRadius(new CornerRadius(6))
                                             .Background(ThemeResource.Get<Brush>("SubtleFillColorSecondaryBrush"))
                                             .Visibility(x => x.Binding(() => vm.QueueCount).Convert(n => n > 0 ? Visibility.Visible : Visibility.Collapsed))
-                                            .Child(
-                                                new TextBlock()
-                                                    .Text(x => x.Binding(() => vm.QueueCount).Convert(n => $"{n} i kön"))
-                                                    .FontSize(12)
-                                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
-                                            ),
+                                            // Polite live region (#55): announced when the queue size changes.
+                                            .Child(queueCountText),
                                         new Button()
+                                            .MinHeight(32) // target size: compact tier (a11y #54)
                                             .Padding(new Thickness(10, 6, 10, 6))
                                             .CornerRadius(new CornerRadius(4))
                                             .Command(x => x.Binding(() => vm.StopDownloadCommand))
                                             .Content(
                                                 new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
                                                     .Children(
-                                                        new FontIcon().Glyph("\uE711").FontSize(10),
+                                                        new FontIcon().Glyph("\uE711").FontSize(12),
                                                         new TextBlock().Text("Avbryt").FontSize(12)
                                                     )
                                             )
@@ -1583,6 +1700,7 @@ public sealed partial class MainPage : Page
                                     .Spacing(6)
                                     .Children(
                                         new Button()
+                                            .MinHeight(32) // target size: compact tier (a11y #54)
                                             .Content("Rensa klara")
                                             .FontSize(12)
                                             .Padding(new Thickness(10, 6, 10, 6))
@@ -1591,6 +1709,7 @@ public sealed partial class MainPage : Page
                                         // "Rensa väntande" (not just "Rensa"): this only removes
                                         // not-yet-started jobs — the active download keeps running.
                                         new Button()
+                                            .MinHeight(32) // target size: compact tier (a11y #54)
                                             .Content("Rensa väntande")
                                             .FontSize(12)
                                             .Padding(new Thickness(10, 6, 10, 6))
@@ -1633,6 +1752,7 @@ public sealed partial class MainPage : Page
             .Visibility(Visibility.Collapsed); // driven in code
 
         var retryButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
             .Content("Försök igen")
             .FontSize(12)
             .Padding(new Thickness(12, 6, 12, 6))
@@ -1757,6 +1877,7 @@ public sealed partial class MainPage : Page
                             .Spacing(6)
                             .Children(
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(8, 4, 8, 4))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.PlaySelectedCommand))
@@ -1767,22 +1888,27 @@ public sealed partial class MainPage : Page
                                 // Per-item format override: re-download as the other
                                 // format (MP3/MP4) regardless of the global toggle.
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(8, 4, 8, 4))
                                     .CornerRadius(new CornerRadius(6))
+                                    .AutomationProperties(x => x.HelpText("Ladda ner som MP3 (ljud)")) // a11y #51: "MP3" alone is an abbreviation
                                     .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Audio)))
                                     .Content(
                                         new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
                                             .Children(new FontIcon().Glyph("\uE8D6").FontSize(12), new TextBlock().Text("MP3").FontSize(12))
                                     ),
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(8, 4, 8, 4))
                                     .CornerRadius(new CornerRadius(6))
+                                    .AutomationProperties(x => x.HelpText("Ladda ner som MP4 (video)")) // a11y #51: "MP4" alone is an abbreviation
                                     .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Video)))
                                     .Content(
                                         new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
                                             .Children(new FontIcon().Glyph("\uE714").FontSize(12), new TextBlock().Text("MP4").FontSize(12))
                                     ),
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(8, 4, 8, 4))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.OpenFolderSelectedCommand))
@@ -1795,6 +1921,7 @@ public sealed partial class MainPage : Page
                                 // consequence. Keep-files mode never asks.
                                 WithTip(
                                     new Button()
+                                        .MinHeight(32) // target size: compact tier (a11y #54)
                                         .Padding(new Thickness(8, 4, 8, 4))
                                         .CornerRadius(new CornerRadius(6))
                                         .Command(new RelayCommand(async () =>
@@ -1818,10 +1945,12 @@ public sealed partial class MainPage : Page
                                     "Ta bort ur biblioteket"),
                                 WithTip(
                                     new Button()
+                                        .MinHeight(32) // target size: compact tier (a11y #54)
+                                        .MinWidth(32)
                                         .Padding(new Thickness(8, 6, 8, 6))
                                         .CornerRadius(new CornerRadius(6))
                                         .Command(x => x.Binding(() => vm.DeselectCommand))
-                                        .Content(new FontIcon().Glyph("\uE711").FontSize(10)),
+                                        .Content(new FontIcon().Glyph("\uE711").FontSize(12)),
                                     "Avmarkera")
                             )
                     )
@@ -1832,6 +1961,8 @@ public sealed partial class MainPage : Page
     private static Border BuildPlayerDock(LibraryViewModel vm)
     {
         var closeButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .MinWidth(32)
             .Padding(new Thickness(8, 6, 8, 6))
             .CornerRadius(new CornerRadius(4))
             .Command(x => x.Binding(() => vm.ClosePlayerCommand))
@@ -1841,6 +1972,8 @@ public sealed partial class MainPage : Page
         WithTip(closeButton, "Stäng avspelaren");
 #if WINDOWS
         var popOutButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .MinWidth(32)
             .Padding(new Thickness(8, 6, 8, 6))
             .CornerRadius(new CornerRadius(4))
             .Margin(new Thickness(0, 0, 4, 0))
@@ -1989,6 +2122,7 @@ public sealed partial class MainPage : Page
         // The "file is missing" prompt shows in place of the player surface — unless a
         // stream is loading/playing (the user chose Strömma instead of downloading).
         var downloadMissingButton = new Button()
+            .MinHeight(40) // target size: default tier (a11y #54)
             .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
@@ -2002,6 +2136,7 @@ public sealed partial class MainPage : Page
             );
 
         var streamMissingButton = new Button()
+            .MinHeight(40) // target size: default tier (a11y #54)
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
             .Command(x => x.Binding(() => vm.StreamSelectedCommand))
@@ -2048,6 +2183,14 @@ public sealed partial class MainPage : Page
                     .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
             );
 
+        var streamErrorText = new TextBlock()
+            .Text(x => x.Binding(() => vm.PlayerStreamError))
+            .FontSize(12)
+            .TextWrapping(TextWrapping.Wrap)
+            .HorizontalAlignment(HorizontalAlignment.Center)
+            .Foreground(ThemeResource.Get<Brush>("VpErrorBrush"));
+        AutomationProperties.SetLiveSetting(streamErrorText, AutomationLiveSetting.Assertive);
+
         var streamError = new StackPanel()
             .Grid(row: 1)
             .Spacing(8)
@@ -2056,13 +2199,10 @@ public sealed partial class MainPage : Page
             .VerticalAlignment(VerticalAlignment.Center)
             .Visibility(x => x.Binding(() => vm.PlayerStreamError).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
             .Children(
-                new TextBlock()
-                    .Text(x => x.Binding(() => vm.PlayerStreamError))
-                    .FontSize(12)
-                    .TextWrapping(TextWrapping.Wrap)
-                    .HorizontalAlignment(HorizontalAlignment.Center)
-                    .Foreground(ThemeResource.Get<Brush>("VpErrorBrush")),
+                // Assertive live region (#55): a stream failure is a failure surface.
+                streamErrorText,
                 new Button()
+                    .MinHeight(32) // target size: compact tier (a11y #54)
                     .Padding(new Thickness(12, 6, 12, 6))
                     .CornerRadius(new CornerRadius(6))
                     .HorizontalAlignment(HorizontalAlignment.Center)
@@ -2127,6 +2267,7 @@ public sealed partial class MainPage : Page
     {
         var isAudio = kind == MediaKind.Audio;
         var button = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
             .Padding(new Thickness(8, 4, 8, 4))
             .CornerRadius(new CornerRadius(6))
             .Command(new RelayCommand(() => vm.SetPlayerKindAsync(kind)))
@@ -2208,8 +2349,10 @@ public sealed partial class MainPage : Page
             .Padding(new Thickness(2));
 
         var simpleBtn = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
             .Padding(new Thickness(14, 6, 14, 6))
             .CornerRadius(new CornerRadius(6))
+            .AccessKey("n")
             .Command(new RelayCommand(() => { shell.SetMode(ShellMode.Simple); return Task.CompletedTask; }))
             .Content(
                 new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
@@ -2224,8 +2367,10 @@ public sealed partial class MainPage : Page
             .BorderThickness(new Thickness(0));
 
         var libraryBtn = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
             .Padding(new Thickness(14, 6, 14, 6))
             .CornerRadius(new CornerRadius(6))
+            .AccessKey("b")
             .Command(new RelayCommand(() => { shell.SetMode(ShellMode.Library); return Task.CompletedTask; }))
             .Content(
                 new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
@@ -2240,8 +2385,10 @@ public sealed partial class MainPage : Page
             .BorderThickness(new Thickness(0));
 
         var burnBtn = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
             .Padding(new Thickness(14, 6, 14, 6))
             .CornerRadius(new CornerRadius(6))
+            .AccessKey("c")
             .Command(new RelayCommand(() => { shell.SetMode(ShellMode.Burn); return Task.CompletedTask; }))
             .Content(
                 new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
@@ -2351,6 +2498,7 @@ public sealed partial class MainPage : Page
                     new Button()
                         .Grid(column: 4)
                         .VerticalAlignment(VerticalAlignment.Center)
+                        .AccessKey("q")
                         .Padding(new Thickness(10, 8, 10, 8))
                         .CornerRadius(new CornerRadius(8))
                         .Command(libraryVm.ToggleQueuePanelCommand)
@@ -2391,6 +2539,7 @@ public sealed partial class MainPage : Page
                     new Button()
                         .Grid(column: 5)
                         .VerticalAlignment(VerticalAlignment.Center)
+                        .AccessKey("i")
                         .Padding(new Thickness(10, 8, 10, 8))
                         .CornerRadius(new CornerRadius(8))
                         .Command(x => x.Binding(() => shell.ToggleSettingsCommand))
@@ -2410,6 +2559,7 @@ public sealed partial class MainPage : Page
                     new Button()
                         .Grid(column: 6)
                         .VerticalAlignment(VerticalAlignment.Center)
+                        .AccessKey("t")
                         .Padding(new Thickness(10, 8, 10, 8))
                         .CornerRadius(new CornerRadius(8))
                         .Command(x => x.Binding(() => shell.ToggleThemeCommand))
@@ -2450,6 +2600,7 @@ public sealed partial class MainPage : Page
                     ),
                 new Button()
                     .Grid(column: 1)
+                    .MinHeight(40) // target size: default tier (a11y #54)
                     .VerticalAlignment(VerticalAlignment.Top)
                     .Padding(new Thickness(14, 9, 14, 9))
                     .CornerRadius(new CornerRadius(6))
@@ -2493,6 +2644,21 @@ public sealed partial class MainPage : Page
     /// <summary>One settings card for a single tool (yt-dlp or ffmpeg).</summary>
     private static Border BuildToolCard(ToolSettingsModel tool)
     {
+        var statusText = new TextBlock()
+            .Text(x => x.Binding(() => tool.StatusText))
+            .FontSize(12)
+            .TextWrapping(TextWrapping.Wrap)
+            .Foreground(x => x.Binding(() => tool.StatusText).Convert(s =>
+                string.IsNullOrEmpty(s)
+                    ? BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))
+                    : s.Contains("misslyckades")
+                        ? BrushFromResource("VpErrorBrush", new SolidColorBrush(Colors.OrangeRed))
+                        : s.StartsWith("Ny version tillgänglig", StringComparison.Ordinal)
+                            ? BrushFromResource("VpWarningBrush", new SolidColorBrush(Colors.Gold))
+                            : BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))))
+            .Visibility(x => x.Binding(() => tool.StatusText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
+        AutomationProperties.SetLiveSetting(statusText, AutomationLiveSetting.Assertive);
+
         return new Border()
             .DataContext(tool)
             .CornerRadius(new CornerRadius(10))
@@ -2539,20 +2705,10 @@ public sealed partial class MainPage : Page
                                     .FontSize(12)
                                     .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")),
                                 // State-colored status line: errors red, an available update
-                                // amber, everything else neutral secondary.
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => tool.StatusText))
-                                    .FontSize(12)
-                                    .TextWrapping(TextWrapping.Wrap)
-                                    .Foreground(x => x.Binding(() => tool.StatusText).Convert(s =>
-                                        string.IsNullOrEmpty(s)
-                                            ? BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))
-                                            : s.Contains("misslyckades")
-                                                ? BrushFromResource("VpErrorBrush", new SolidColorBrush(Colors.OrangeRed))
-                                                : s.StartsWith("Ny version tillgänglig", StringComparison.Ordinal)
-                                                    ? BrushFromResource("VpWarningBrush", new SolidColorBrush(Colors.Gold))
-                                                    : BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))))
-                                    .Visibility(x => x.Binding(() => tool.StatusText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
+                                // amber, everything else neutral secondary. Assertive live
+                                // region (#55): a failed check or an available update should
+                                // be announced immediately.
+                                statusText
                             ),
                         new StackPanel()
                             .Grid(column: 2)
@@ -2563,6 +2719,7 @@ public sealed partial class MainPage : Page
                                 // update/fetch — a disabled "Senaste" status button was
                                 // replaced by the state-colored status line above.
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(10, 6, 10, 6))
                                     .CornerRadius(new CornerRadius(6))
                                     .Visibility(x => x.Binding(() => tool.HasUpdate).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
@@ -2575,6 +2732,7 @@ public sealed partial class MainPage : Page
                                             .FontWeight(FontWeights.SemiBold)
                                     ),
                                 new Button()
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(10, 6, 10, 6))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => tool.CheckCommand))
@@ -2694,6 +2852,13 @@ public sealed partial class MainPage : Page
 
     private static Border BuildMissingToolsCard(MainViewModel vm)
     {
+        var installStatusText = new TextBlock()
+            .Text(x => x.Binding(() => vm.InstallStatus))
+            .FontSize(12)
+            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+            .Visibility(x => x.Binding(() => vm.InstallStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
+        AutomationProperties.SetLiveSetting(installStatusText, AutomationLiveSetting.Polite);
+
         return new Border()
             .CornerRadius(new CornerRadius(12))
             .Padding(new Thickness(16))
@@ -2729,6 +2894,7 @@ public sealed partial class MainPage : Page
                             .Spacing(8)
                             .Children(
                                 new Button()
+                                    .MinHeight(40) // target size: default tier (a11y #54)
                                     .Padding(new Thickness(14, 9, 14, 9))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.InstallYtDlpCommand))
@@ -2749,6 +2915,7 @@ public sealed partial class MainPage : Page
                                             )
                                     ),
                                 new Button()
+                                    .MinHeight(40) // target size: default tier (a11y #54)
                                     .Padding(new Thickness(14, 9, 14, 9))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.InstallFfmpegCommand))
@@ -2769,11 +2936,9 @@ public sealed partial class MainPage : Page
                                             )
                                     )
                             ),
-                        new TextBlock()
-                            .Text(x => x.Binding(() => vm.InstallStatus))
-                            .FontSize(12)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
-                            .Visibility(x => x.Binding(() => vm.InstallStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
+                        // Polite live region (#55): tool install progress is a rare,
+                        // user-initiated change — safe to announce.
+                        installStatusText
                     )
             );
     }
@@ -2804,6 +2969,7 @@ public sealed partial class MainPage : Page
                             .CornerRadius(new CornerRadius(6)),
                         new Button()
                             .Grid(column: 1)
+                            .MinHeight(40) // target size: default tier (a11y #54)
                             .Command(x => x.Binding(() => vm.PasteCommand))
                             .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
                             .Padding(new Thickness(14, 10, 14, 10))
@@ -2848,6 +3014,7 @@ public sealed partial class MainPage : Page
                             .CornerRadius(new CornerRadius(6)),
                         new Button()
                             .Grid(column: 1)
+                            .MinHeight(40) // target size: default tier (a11y #54)
                             .Command(x => x.Binding(() => vm.BrowseCommand))
                             .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
                             .Padding(new Thickness(14, 10, 14, 10))
@@ -2885,6 +3052,13 @@ public sealed partial class MainPage : Page
 
     private static Border BuildProgressCard(MainViewModel vm)
     {
+        var progressLabel = new TextBlock()
+            .Grid(column: 0)
+            .Text(x => x.Binding(() => vm.ProgressLabel))
+            .FontSize(13)
+            .FontWeight(FontWeights.SemiBold);
+        AutomationProperties.SetLiveSetting(progressLabel, AutomationLiveSetting.Polite);
+
         return new Border()
             .CornerRadius(new CornerRadius(12))
             .Padding(new Thickness(16))
@@ -2902,11 +3076,9 @@ public sealed partial class MainPage : Page
                                 new ColumnDefinition { Width = GridLength.Auto }
                             )
                             .Children(
-                                new TextBlock()
-                                    .Grid(column: 0)
-                                    .Text(x => x.Binding(() => vm.ProgressLabel))
-                                    .FontSize(13)
-                                    .FontWeight(FontWeights.SemiBold),
+                                // Polite live region (#55): phase text (Initierar/Laddar/Klar),
+                                // changes once per phase — the percent bar is not live.
+                                progressLabel,
                                 new TextBlock()
                                     .Grid(column: 1)
                                     .Text(x => x.Binding(() => vm.ProgressSpeed))
@@ -2936,6 +3108,7 @@ public sealed partial class MainPage : Page
                                     .Visibility(x => x.Binding(() => vm.ProgressMessage).Convert(m => string.IsNullOrEmpty(m) ? Visibility.Collapsed : Visibility.Visible)),
                                 new Button()
                                     .Grid(column: 1)
+                                    .MinHeight(32) // target size: compact tier (a11y #54)
                                     .Padding(new Thickness(10, 6, 10, 6))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.StopDownloadCommand))
