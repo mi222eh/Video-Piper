@@ -204,10 +204,11 @@ public sealed partial class MainPage : Page
         var trackList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.Tracks))
             .IsItemClickEnabled(true)
-            // Single (not None): with None, keyboard focus can never select a row, so the
-            // KeyDown activation below (and arrow-key navigation) would have nothing to act
-            // on. Single lets arrow keys move the selection; the row card's own background
-            // keeps the selection highlight from showing through.
+            // Single (not None): arrow keys move the selection, so the native keyboard
+            // activation always has a SelectedItem to act on. (The list consumes
+            // Enter/Space itself and fires ItemClick for them, so no KeyDown handler is
+            // needed — a plain one would never run for those keys.) The row card's own
+            // background keeps the selection highlight from showing through.
             .SelectionMode(ListViewSelectionMode.Single)
             .MaxHeight(320);
         trackList.ItemTemplate = Application.Current.Resources["BurnTrackTemplate"] as DataTemplate;
@@ -216,18 +217,6 @@ public sealed partial class MainPage : Page
             if (e.ClickedItem is BurnTrackItem item)
             {
                 vm.ToggleTrackCommand.Execute(item.Id);
-            }
-        };
-        // Keyboard activation (#52): Enter/Space toggles the focused row, same as a click.
-        trackList.KeyDown += (_, e) =>
-        {
-            if (e.Key is Windows.System.VirtualKey.Enter or Windows.System.VirtualKey.Space)
-            {
-                if (trackList.SelectedItem is BurnTrackItem item)
-                {
-                    vm.ToggleTrackCommand.Execute(item.Id);
-                    e.Handled = true;
-                }
             }
         };
 
@@ -259,7 +248,9 @@ public sealed partial class MainPage : Page
         // Phase as a Polite live region (#55): the visible ProgressText embeds the percent
         // (which changes every tick), so the live region binds to the phase-only text on a
         // transparent element — screen readers announce the phase change once, never the
-        // per-tick percent. Opacity 0 keeps the element in the automation tree.
+        // per-tick percent. Opacity 0 keeps the element in the automation tree; it sits in
+        // the Star column (1) so it takes no layout space and cannot squeeze the visible
+        // progress text out of the Auto columns.
         var progressPhaseLive = new TextBlock()
             .Text(x => x.Binding(() => vm.ProgressPhase))
             .Opacity(0);
@@ -282,7 +273,7 @@ public sealed partial class MainPage : Page
                     .ColumnSpacing(10)
                     .VerticalAlignment(VerticalAlignment.Center)
                     .Children(
-                        progressPhaseLive,
+                        progressPhaseLive.Grid(column: 1),
                         progressRing.Grid(column: 0).VerticalAlignment(VerticalAlignment.Center),
                         new StackPanel()
                             .Grid(column: 1)
@@ -319,8 +310,11 @@ public sealed partial class MainPage : Page
                     )
             );
 
+        // Assertive live region: ResultMessage is empty until the burn completes, then
+        // the outcome — so it changes on both success and failure, and the screen
+        // reader announces the result either way.
         var resultText = new TextBlock()
-            .Text(x => x.Binding(() => vm.IsSuccess).Convert(s => s ? "CD:en är färdig!" : "Brännningen misslyckades"))
+            .Text(x => x.Binding(() => vm.ResultMessage))
             .FontSize(14)
             .FontWeight(FontWeights.SemiBold);
         AutomationProperties.SetLiveSetting(resultText, AutomationLiveSetting.Assertive);
@@ -935,8 +929,9 @@ public sealed partial class MainPage : Page
         var localList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.LocalSearchResults))
             .IsItemClickEnabled(true)
-            // Single (not None): the KeyDown handler below activates SelectedItem, which is
-            // never set under SelectionMode.None — the keyboard path would be a no-op.
+            // Single (not None): arrow keys move the selection, so the native
+            // Enter/Space activation (which fires ItemClick on the focused row) always
+            // has a SelectedItem.
             .SelectionMode(ListViewSelectionMode.Single)
             .MaxHeight(220);
         localList.ItemTemplate = Application.Current.Resources["LibraryItemTemplate"] as DataTemplate;
@@ -945,17 +940,6 @@ public sealed partial class MainPage : Page
             if (e.ClickedItem is LibraryItem item)
             {
                 vm.OpenLibraryItem(item);
-            }
-        };
-        localList.KeyDown += (_, e) =>
-        {
-            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == Windows.System.VirtualKey.Space)
-            {
-                if (localList.SelectedItem is LibraryItem item)
-                {
-                    vm.OpenLibraryItem(item);
-                    e.Handled = true;
-                }
             }
         };
 
@@ -983,17 +967,6 @@ public sealed partial class MainPage : Page
             if (e.ClickedItem is SearchResult result)
             {
                 vm.SelectSearchResult(result);
-            }
-        };
-        searchList.KeyDown += (_, e) =>
-        {
-            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == Windows.System.VirtualKey.Space)
-            {
-                if (searchList.SelectedItem is SearchResult result)
-                {
-                    vm.SelectSearchResult(result);
-                    e.Handled = true;
-                }
             }
         };
 
@@ -1334,17 +1307,6 @@ public sealed partial class MainPage : Page
                 vm.SelectedItem = item;
             }
         };
-        libraryList.KeyDown += (_, e) =>
-        {
-            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == Windows.System.VirtualKey.Space)
-            {
-                if (libraryList.SelectedItem is LibraryItem item)
-                {
-                    vm.SelectedItem = item;
-                    e.Handled = true;
-                }
-            }
-        };
 
         // Search CTA (hidden in the failed section, which offers a retry instead)
         var emptySearchCta = new Button()
@@ -1640,17 +1602,6 @@ public sealed partial class MainPage : Page
                 // (vm.RetryQueueEntryCommand) — auto-retrying here instead would
                 // flip the entry to Queued and hide that button.
                 vm.SelectedQueueEntry = entry;
-            }
-        };
-        queueList.KeyDown += (_, e) =>
-        {
-            if (e.Key == Windows.System.VirtualKey.Enter || e.Key == Windows.System.VirtualKey.Space)
-            {
-                if (queueList.SelectedItem is LibraryQueueEntry entry)
-                {
-                    vm.SelectedQueueEntry = entry;
-                    e.Handled = true;
-                }
             }
         };
 
@@ -2857,7 +2808,15 @@ public sealed partial class MainPage : Page
             .FontSize(12)
             .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
             .Visibility(x => x.Binding(() => vm.InstallStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
-        AutomationProperties.SetLiveSetting(installStatusText, AutomationLiveSetting.Polite);
+
+        // Polite live region (#55): the visible status embeds (N%), which changes per
+        // download chunk — the live region binds to the phase-only text on a transparent
+        // element sharing its cell, so screen readers announce the phase once, never
+        // the per-chunk percent.
+        var installPhaseLive = new TextBlock()
+            .Text(x => x.Binding(() => vm.InstallPhase))
+            .Opacity(0);
+        AutomationProperties.SetLiveSetting(installPhaseLive, AutomationLiveSetting.Polite);
 
         return new Border()
             .CornerRadius(new CornerRadius(12))
@@ -2936,9 +2895,13 @@ public sealed partial class MainPage : Page
                                             )
                                     )
                             ),
-                        // Polite live region (#55): tool install progress is a rare,
-                        // user-initiated change — safe to announce.
-                        installStatusText
+                        // Tool install status: visible text + hidden live region in one
+                        // cell (the live element adds no layout size of its own).
+                        new Grid()
+                            .Children(
+                                installStatusText,
+                                installPhaseLive
+                            )
                     )
             );
     }
@@ -3057,7 +3020,16 @@ public sealed partial class MainPage : Page
             .Text(x => x.Binding(() => vm.ProgressLabel))
             .FontSize(13)
             .FontWeight(FontWeights.SemiBold);
-        AutomationProperties.SetLiveSetting(progressLabel, AutomationLiveSetting.Polite);
+
+        // Polite live region (#55): the visible label embeds the percent, which changes
+        // every tick — the live region binds to the phase-only text on a transparent
+        // element in the same Star column (no layout impact). Screen readers announce
+        // each phase once, never the percent.
+        var progressPhaseLive = new TextBlock()
+            .Grid(column: 0)
+            .Text(x => x.Binding(() => vm.ProgressPhase))
+            .Opacity(0);
+        AutomationProperties.SetLiveSetting(progressPhaseLive, AutomationLiveSetting.Polite);
 
         return new Border()
             .CornerRadius(new CornerRadius(12))
@@ -3076,9 +3048,8 @@ public sealed partial class MainPage : Page
                                 new ColumnDefinition { Width = GridLength.Auto }
                             )
                             .Children(
-                                // Polite live region (#55): phase text (Initierar/Laddar/Klar),
-                                // changes once per phase — the percent bar is not live.
                                 progressLabel,
+                                progressPhaseLive,
                                 new TextBlock()
                                     .Grid(column: 1)
                                     .Text(x => x.Binding(() => vm.ProgressSpeed))
