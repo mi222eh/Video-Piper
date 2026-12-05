@@ -1,9 +1,11 @@
 name: CI
 
+# Manual-only (workflow_dispatch): CI spend is user-initiated, never automatic.
+# Local verification is the default: dotnet build (app + test project, -c Release),
+# the in-process reflection runners (RunTests2.fsx sequential / RunTests3.fsx
+# method-level parallel, mirroring MSTestSettings.cs), and a 15 s launch smoke.
 on:
-  push:
-    branches: [master]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   # WinUI 3 / WinAppSDK target — can only be built on a Windows host (Uno UNOB0014).
