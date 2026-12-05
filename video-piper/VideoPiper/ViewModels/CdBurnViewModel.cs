@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using Microsoft.UI.Xaml;
@@ -604,6 +605,12 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
 
+    // Marshals observable-state updates to the UI thread. A missing dispatcher
+    // is a programming error: the update is DROPPED (logged, and asserted in
+    // debug builds) instead of being run inline - inline execution would raise
+    // PropertyChanged off the UI thread, the documented 0xC000027B stowed-
+    // exception recipe (#35, #42). Since #40 the burn VM only runs after the
+    // window exists, so this path should be unreachable.
     private static void OnUi(Action action)
     {
         if (App.MainWindowInstance?.DispatcherQueue is { } queue)
@@ -612,15 +619,15 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
             {
                 action();
             }
-            else
+            else if (!queue.TryEnqueue(() => action()))
             {
-                queue.TryEnqueue(() => action());
+                Log.For(typeof(CdBurnViewModel)).LogWarning("Dispatcher queue unavailable; UI update dropped");
             }
         }
         else
         {
-            Log.For(typeof(CdBurnViewModel)).LogWarning("Dispatcher not available; running inline");
-            action();
+            Debug.Assert(false, "OnUi invoked with no dispatcher - UI update dropped");
+            Log.For(typeof(CdBurnViewModel)).LogError("OnUi invoked with no dispatcher; UI update dropped");
         }
     }
 
