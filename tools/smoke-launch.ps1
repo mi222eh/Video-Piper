@@ -21,6 +21,10 @@
     Error 1000 / .NET Runtime 1026 - faulting module and exception code),
     then exits non-zero. On success it terminates the app and exits zero.
 
+    When the exe is missing, the script first builds the Release WinUI
+    project, so the single command below answers "does the app build AND
+    start" (#38). When the exe exists the build is skipped.
+
     Runnable locally with no CI dependency (from the repo root):
         powershell -NoProfile -ExecutionPolicy Bypass -File tools/smoke-launch.ps1
 
@@ -49,11 +53,28 @@ function Read-RecordedExitCode([string]$File) {
     return $null
 }
 
-if (-not (Test-Path $Exe)) {
-    Write-Error "Exe not found: $Exe (build it first: dotnet build VideoPiper/VideoPiper.csproj -c Release from video-piper/)"
-    exit 1
+if (Test-Path $Exe) {
+    $Exe = (Resolve-Path $Exe).Path
 }
-$Exe = (Resolve-Path $Exe).Path
+else {
+    # One command answers "does the app build AND start" (#38): when the exe
+    # is missing, build the Release WinUI project first. Skipped when the exe
+    # exists (CI already built it in an earlier step).
+    Write-Host "Exe not found: $Exe"
+    Write-Host "Building Release (dotnet build VideoPiper/VideoPiper.csproj -c Release)..."
+    Push-Location (Join-Path $PSScriptRoot '..\video-piper')
+    try { dotnet build VideoPiper/VideoPiper.csproj -c Release --nologo -v q }
+    finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Build failed (dotnet build exit code $LASTEXITCODE)."
+        exit 1
+    }
+    if (-not (Test-Path $Exe)) {
+        Write-Error "Build succeeded but the exe is still missing: $Exe"
+        exit 1
+    }
+    $Exe = (Resolve-Path $Exe).Path
+}
 $procName = [System.IO.Path]::GetFileNameWithoutExtension($Exe)
 Write-Host "Smoke check: $Exe (window: ${WaitSeconds}s)"
 
