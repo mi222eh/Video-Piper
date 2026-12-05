@@ -36,7 +36,7 @@
             <Border Margin="0,3,0,3" Padding="12,10,12,10" CornerRadius="10"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
+                    BorderThickness="1" AutomationProperties.Name="{Binding Converter={StaticResource RowName}}">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -87,7 +87,7 @@
             <Border Margin="0,3,0,3" Padding="12,10,12,10" CornerRadius="10"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
+                    BorderThickness="1" AutomationProperties.Name="{Binding Converter={StaticResource RowName}}">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -129,7 +129,7 @@
             <Border Margin="0,2,0,2" Padding="10,8,10,8" CornerRadius="8"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
+                    BorderThickness="1" AutomationProperties.Name="{Binding Converter={StaticResource RowName}}">
                 <Grid ColumnSpacing="10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -175,7 +175,7 @@
             <Border Margin="0,3,0,3" Padding="12,10,12,10" CornerRadius="8"
                     Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1">
+                    BorderThickness="1" AutomationProperties.Name="{Binding Converter={StaticResource RowName}}">
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
