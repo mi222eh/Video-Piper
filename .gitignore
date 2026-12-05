@@ -10,3 +10,6 @@ __pycache__/
 
 # Stray untracked IMAPI2 interop (never committed)
 /imapi_interop.cs
+
+# Local per-machine artifacts (session reports, Remotion movie project)
+.local/
