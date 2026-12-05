@@ -67,4 +67,52 @@ public class SafeWorkingDirectoryTests
         File.WriteAllText(file, "x");
         Assert.IsFalse(SafeWorkingDirectory.IsUsable(file), "a file is not a usable working directory");
     }
+
+    [TestMethod]
+    public void HasReparseAncestor_NormalPath_ReturnsFalse()
+    {
+        // A normal temp path has no reparse-point ancestors.
+        Assert.IsFalse(SafeWorkingDirectory.HasReparseAncestor(_tempRoot));
+    }
+
+    [TestMethod]
+    public void HasReparseAncestor_PathUnderJunction_ReturnsTrue()
+    {
+        // Create a junction and verify detection. Skip on platforms without symlink support.
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var target = Path.Combine(_tempRoot, "junction-target");
+        Directory.CreateDirectory(target);
+        var link = Path.Combine(_tempRoot, "junction-link");
+        try
+        {
+            // Create a directory junction (no admin required on Windows).
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            using var p = System.Diagnostics.Process.Start(psi)!;
+            p.WaitForExit();
+            if (p.ExitCode != 0)
+            {
+                // Junction creation failed (permissions, etc.) — skip.
+                return;
+            }
+
+            Assert.IsTrue(SafeWorkingDirectory.HasReparseAncestor(link), "junction itself should be detected");
+            Assert.IsTrue(SafeWorkingDirectory.HasReparseAncestor(Path.Combine(link, "child")), "child of junction should be detected");
+            Assert.IsFalse(SafeWorkingDirectory.IsUsable(link), "IsUsable should reject a path under a junction");
+        }
+        finally
+        {
+            try { Directory.Delete(link); } catch { }
+            try { Directory.Delete(target, recursive: true); } catch { }
+        }
+    }
 }

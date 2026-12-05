@@ -46,14 +46,26 @@ public static class SafeWorkingDirectory
     }
 
     /// <summary>
-    /// <c>true</c> when <paramref name="path"/> names an existing directory the current
-    /// process can actually enumerate. Enumeration is the same operation a child process
-    /// makes to resolve its CWD, so this catches both non-existent paths and untrusted
-    /// reparse points (WinError 448) without needing the child to run.
+    /// <c>true</c> when <paramref name="path"/> names an existing directory that a child
+    /// process can safely use as its working directory. Two checks:
+    /// <list type="number">
+    /// <item><description>No ancestor of the path is a reparse point (junction/symlink) —
+    /// a child resolving its CWD through an untrusted reparse point hits WinError 448
+    /// (ERROR_UNTRUSTED_REPARSE_POINT) even when the parent can enumerate the directory.</description></item>
+    /// <item><description>The directory itself is enumerable by the current process.</description></item>
+    /// </list>
     /// </summary>
     internal static bool IsUsable(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        // A child process traverses the full path chain to resolve its CWD; any
+        // untrusted reparse point along the way causes WinError 448 before the
+        // child even starts. Check every ancestor, not just the target.
+        if (HasReparseAncestor(path))
         {
             return false;
         }
@@ -69,6 +81,36 @@ public static class SafeWorkingDirectory
             // Non-existent, not a directory, or an untrusted reparse point (WinError 448).
             return false;
         }
+    }
+
+    /// <summary>
+    /// <c>true</c> when any ancestor directory of <paramref name="path"/> is a reparse
+    /// point (junction, symlink, or one-click installer). Windows may mark such paths as
+    /// untrusted for child-process CWD resolution (WinError 448) even when the parent
+    /// process can enumerate them.
+    /// </summary>
+    internal static bool HasReparseAncestor(string path)
+    {
+        try
+        {
+            var dir = new DirectoryInfo(path);
+            while (dir is not null)
+            {
+                if ((dir.Attributes & System.IO.FileAttributes.ReparsePoint) != 0)
+                {
+                    return true;
+                }
+
+                dir = dir.Parent;
+            }
+        }
+        catch
+        {
+            // If we cannot inspect the attributes, fail safe: treat as unsafe.
+            return true;
+        }
+
+        return false;
     }
 
     private static string LastResort()
