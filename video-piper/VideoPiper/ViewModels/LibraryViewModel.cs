@@ -22,7 +22,7 @@ public enum LibrarySidebarSection
     YouTubeSearch,
 }
 
-public sealed partial class LibraryViewModel : INotifyPropertyChanged
+public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyPropertyChanged
 {
     private LibraryStore _store = new(string.Empty);
     private string _rootPath = string.Empty;
