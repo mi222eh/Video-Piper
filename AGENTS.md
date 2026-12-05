@@ -180,6 +180,7 @@ raw `dotnet` equivalents below remain available if you prefer not to install the
 | **Publish Windows exe** | `dotnet publish -f net10.0-windows10.0.26100 -c Release -r win-x64 --self-contained true -o ./publish` |
 | **Build Installer & Packages** | `uv run --no-project ../installer/build_installer.py` (Setup exe + portable ZIP; `--zip-only` / `--setup-only`) |
 | **Install / Uninstall via Python** | `python ../installer/install.py` / `python ../installer/install.py --uninstall` |
+| **Launch smoke check** (Windows; fails non-zero if the app exits within the liveness window — default 15 s after it appears — or never appears at all; on failure prints the exit code and the faulting module / exception code from the Application event log) | `powershell -NoProfile -ExecutionPolicy Bypass -File tools\smoke-launch.ps1` (from the repo root; defaults to the Release WinUI build — pass `-Exe <path> [-WaitSeconds N]` to override) |
 
 ### Target Frameworks & Multi-Targeting
 

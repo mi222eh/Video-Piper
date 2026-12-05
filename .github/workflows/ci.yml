@@ -39,6 +39,13 @@ jobs:
       - name: Run tests
         run: dotnet test tests/VideoPiper.Tests/VideoPiper.Tests.csproj -c Release
 
+      # Launch smoke check (#57): fails if the app exits within the liveness
+      # window (default 15 s) after it appears, or never appears at all - the
+      # 0xC000027B startup crash class (#35) - and prints the exit code and
+      # the faulting module / exception code from the Application event log.
+      - name: Launch smoke check
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File ..\tools\smoke-launch.ps1
+
   # Skia-rendered desktop target — the solution's default TFM set on a Windows host
   # contains only the WinUI TFM, so the Skia target is built on Linux instead
   # (the csproj multi-targeting conditions keep the two hosts separate).
