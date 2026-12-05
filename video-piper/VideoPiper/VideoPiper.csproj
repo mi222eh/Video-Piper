@@ -13,7 +13,7 @@
     <Company>Video Piper</Company>
     <Product>Video Piper</Product>
     <AssemblyTitle>Video Piper</AssemblyTitle>
-    <FileVersion>3.0.0.0</FileVersion>
+    <FileVersion>3.1.0.0</FileVersion>
 
     <OutputType>Exe</OutputType>
     <UnoSingleProject>true</UnoSingleProject>
@@ -23,8 +23,8 @@
     <!-- App Identifier -->
     <ApplicationId>com.videopiper.app</ApplicationId>
     <!-- Versions -->
-    <ApplicationDisplayVersion>3.0.0</ApplicationDisplayVersion>
-    <ApplicationVersion>3</ApplicationVersion>
+    <ApplicationDisplayVersion>3.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>4</ApplicationVersion>
     <!-- Package Publisher -->
     <ApplicationPublisher>Video Piper</ApplicationPublisher>
     <!-- Package Description -->

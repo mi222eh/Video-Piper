@@ -22,7 +22,7 @@ The script itself is stdlib-only. `Pillow` is fetched on demand via
 that step needs `uv` on PATH.
 
 Flags:
-    -v/--app-version    Version string (default: 3.0.0)
+    -v/--app-version    Version string (default: 3.1.0)
     -o/--output         Output directory (default: installer/output)
     --publish           Force a fresh `dotnet publish` even if the bundle is current
     --zip-only          Build the portable ZIP archive only
@@ -63,7 +63,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = "Video Piper"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 APP_EXE = "VideoPiper.exe"
 WINDOWS_TFM = "net10.0-windows10.0.26100"
 SETUP_BASENAME = "VideoPiper-Setup"
