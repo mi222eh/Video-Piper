@@ -29,8 +29,12 @@ jobs:
           restore-keys: |
             nuget-windows-
 
+      # The app project is built directly (no -f): on a Windows host its
+      # TargetFrameworks contain only the WinUI TFM, so this builds exactly it.
+      # A solution build with -f would force that TFM onto the net10.0-only
+      # test project (NETSDK1005).
       - name: Build WinUI 3 target (net10.0-windows10.0.26100)
-        run: dotnet build VideoPiper.sln -f net10.0-windows10.0.26100 -c Release
+        run: dotnet build VideoPiper/VideoPiper.csproj -c Release
 
       - name: Run tests
         run: dotnet test tests/VideoPiper.Tests/VideoPiper.Tests.csproj -c Release
@@ -63,8 +67,10 @@ jobs:
           restore-keys: |
             nuget-linux-
 
+      # The app project is built directly (no -f): on a non-Windows host its
+      # TargetFrameworks contain only the Skia TFM, so this builds exactly it.
       - name: Build Skia desktop target (net10.0)
-        run: dotnet build VideoPiper.sln -f net10.0 -c Release
+        run: dotnet build VideoPiper/VideoPiper.csproj -c Release
 
       - name: Run tests
         run: dotnet test tests/VideoPiper.Tests/VideoPiper.Tests.csproj -c Release
