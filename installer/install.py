@@ -15,11 +15,46 @@ import sys
 from pathlib import Path
 
 APP_NAME = "Video Piper"
-APP_VERSION = "3.0.0"
 APP_PUBLISHER = "Video Piper"
 APP_EXE = "VideoPiper.exe"
 APP_URL = "https://github.com/mi222eh/Video-Piper"
 UNINSTALL_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\VideoPiper"
+# Fallback version only; the real version is read from the installed exe
+# (see detect_version) so Add/Remove Programs never shows a stale version.
+APP_VERSION_FALLBACK = "3.2.0"
+
+
+def detect_version(install_dir: Path | None = None) -> str:
+    """Read the app version from the installed VideoPiper.exe file version.
+
+    Falls back to APP_VERSION_FALLBACK when the exe is missing or has no
+    version resource. Used for the Add/Remove Programs (App Paths) registry
+    entry so the displayed version always matches the installed binary.
+    """
+    if install_dir is None:
+        install_dir = get_default_install_dir()
+    exe = install_dir / APP_EXE
+    if exe.is_file():
+        try:
+            import win32api  # type: ignore
+            _, _, _, _, version = win32api.GetFileVersionInfo(str(exe), "\\")
+            ms, ls = version & 0xFFFF, (version >> 16) & 0xFFFF
+            return f"{ms}.{ls}"
+        except Exception:
+            pass
+        try:
+            import subprocess
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"(Get-Item '{exe}').VersionInfo.ProductVersion"],
+                capture_output=True, text=True, timeout=15,
+            )
+            ver = out.stdout.strip()
+            if ver and ver.lower() not in ("null", ""):
+                return ver
+        except Exception:
+            pass
+    return APP_VERSION_FALLBACK
 
 
 # --------------------------------------------------------------------------- #
@@ -100,7 +135,7 @@ def register_uninstall(install_dir: Path, uninstall_cmd: str, icon_path: Path | 
 
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY) as key:
             winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, APP_NAME)
-            winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, APP_VERSION)
+            winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, detect_version(install_dir))
             winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, APP_PUBLISHER)
             winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(install_dir))
             winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, uninstall_cmd)
@@ -169,7 +204,7 @@ def install(
     """Execute the installation."""
     if not silent:
         print("=========================================")
-        print(f"  {APP_NAME} Installation v{APP_VERSION}")
+        print(f"  {APP_NAME} Installation v{detect_version(target_dir)}")
         print("=========================================")
         print(f"Källa:         {source_dir}")
         print(f"Målmapp:       {target_dir}")

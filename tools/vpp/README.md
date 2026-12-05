@@ -26,8 +26,8 @@ is standard-library only and shells out to `dotnet`.
 | `vpp build --clean` | `dotnet clean` first, then build. |
 | `vpp run` | Build and launch the app. |
 | `vpp publish` | Publish a standalone executable (defaults to `win-x64`, Release). |
-| `vpp installer` | Build installer + distribution packages (runs `installer/build_installer.py` via `uv`). Flags: `--publish`, `--zip-only`, `--setup-only`. Authenticode code signing is enabled with env vars `VPP_SIGN_PFX` (+ `VPP_SIGN_PFX_PASSWORD`); unsigned builds make Windows SmartScreen warn "Windows protected your PC". |
-| `vpp doctor` | Check prerequisites: `.NET` SDK, `yt-dlp`, `ffmpeg`, `uv`, `Inno Setup`, and project detection. |
+| `vpp installer` | Build installer + distribution packages (runs `installer/build_installer.py` via `uv`). Flags: `--publish`, `--zip-only`, `--velopack-only`, `--msi` (legacy), `--upload`. Authenticode code signing is enabled with env vars `VPP_SIGN_PFX` (+ `VPP_SIGN_PFX_PASSWORD`); unsigned builds make Windows SmartScreen warn "Windows protected your PC". |
+| `vpp doctor` | Check prerequisites: `.NET` SDK, `yt-dlp`, `ffmpeg`, `uv`, `Velopack CLI`, and project detection. |
 
 Useful flags on `build`/`run`: `-c/--configuration` (default `Debug`) and
 `-f/--framework` to override the auto-selected target framework.
@@ -41,7 +41,7 @@ vpp build -c Release    # Release build
 vpp run                 # launch the app
 vpp publish             # -> <project>/publish (win-x64, framework-dependent)
 vpp publish --self-contained   # self-contained win-x64 bundle
-vpp installer           # -> installer/output/VideoPiper-Setup-<ver>.exe & portable zip
+vpp installer           # -> installer/output/VideoPiper-<ver>-Setup.exe & portable zip
 vpp installer --zip-only       # portable ZIP distribution only
 ```
 

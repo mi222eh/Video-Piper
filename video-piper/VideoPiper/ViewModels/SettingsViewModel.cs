@@ -249,13 +249,23 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private bool _deleteFiles;
     private int _resolutionIndex;
     private int _framerateIndex;
+    private string? _appCheckStatus;
+    private bool _appBusy;
+    private string? _appVersion;
 
-    public SettingsViewModel(IToolUpdateService toolUpdateService)
+    private readonly IAppUpdateService _appUpdateService;
+    private readonly IToolUpdateService _toolUpdateService;
+
+    public SettingsViewModel(IAppUpdateService appUpdateService, IToolUpdateService toolUpdateService)
     {
+        _appUpdateService = appUpdateService;
+        _toolUpdateService = toolUpdateService;
         YtDlp = new ToolSettingsModel("yt-dlp", "yt-dlp", "\uE8D6", toolUpdateService);
         Ffmpeg = new ToolSettingsModel("ffmpeg", "ffmpeg", "\uE95D", toolUpdateService);
         Tools = new[] { YtDlp, Ffmpeg };
         CheckAllCommand = new RelayCommand(CheckAllAsync, () => !IsBusy);
+        CheckAppCommand = new RelayCommand(() => CheckAppAsync(interactive: true), () => !AppBusy);
+        UpdateAppCommand = new RelayCommand(() => UpdateAppAsync(), () => !AppBusy && AppHasUpdate);
 
         _deleteFiles = PreferencesService.GetDeleteMode() == DeleteMode.DeleteFiles;
         _resolutionIndex = Array.IndexOf(ResolutionHeights, PreferencesService.GetMaxHeight());
@@ -268,6 +278,8 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             _framerateIndex = FramerateFps.Length - 1;
         }
+
+        _ = RefreshAppVersionAsync();
     }
 
     public IReadOnlyCollection<ToolSettingsModel> Tools { get; }
@@ -396,5 +408,183 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         field = value;
         OnPropertyChanged(name);
         return true;
+    }
+
+    public RelayCommand CheckAppCommand { get; }
+
+    public RelayCommand UpdateAppCommand { get; }
+
+    /// <summary>The installed app version (from the executable), or null until known.</summary>
+    public string? AppVersion
+    {
+        get => _appVersion;
+        private set
+        {
+            if (Set(ref _appVersion, value))
+            {
+                OnPropertyChanged(nameof(AppInstalledText));
+                OnPropertyChanged(nameof(AppUpdateText));
+            }
+        }
+    }
+
+    public string AppInstalledText => AppVersion is null ? "" : $"Installerad version: {AppVersion}";
+
+    /// <summary>True when the last check found a newer app version.</summary>
+    public bool AppHasUpdate { get; private set; }
+
+    public string? AppCheckStatus
+    {
+        get => _appCheckStatus;
+        private set => Set(ref _appCheckStatus, value);
+    }
+
+    public bool AppBusy
+    {
+        get => _appBusy;
+        private set
+        {
+            if (Set(ref _appBusy, value))
+            {
+                OnPropertyChanged(nameof(AppCheckText));
+                CheckAppCommand.RefreshCanExecute();
+                UpdateAppCommand.RefreshCanExecute();
+            }
+        }
+    }
+
+    public string AppCheckText => AppBusy ? "Kontrollerar..." : "Leta efter uppdateringar";
+
+    public string AppUpdateText => AppHasUpdate && _appUpdateService is AppUpdateService s && s.LatestVersion is { } v
+        ? $"Ny version tillgänglig: {v}"
+        : "";
+
+    /// <summary>Reads the installed app version from the executable.</summary>
+    private async Task RefreshAppVersionAsync()
+    {
+        try
+        {
+            var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(
+                System.Reflection.Assembly.GetExecutingAssembly().Location).FileVersion;
+            if (!string.IsNullOrWhiteSpace(version))
+            {
+                AppVersion = version.TrimEnd(',');
+            }
+        }
+        catch
+        {
+            // Version display is best effort.
+        }
+    }
+
+    /// <summary>Checks the app for updates (read-only). Interactive = show failures.</summary>
+    internal async Task CheckAppAsync(bool interactive)
+    {
+        if (AppBusy)
+        {
+            return;
+        }
+
+        OnUi(() =>
+        {
+            AppBusy = true;
+            AppCheckStatus = "Kontrollerar...";
+        });
+
+        try
+        {
+            var result = await _appUpdateService.CheckAsync();
+            OnUi(() =>
+            {
+                AppBusy = false;
+                switch (result)
+                {
+                    case AppUpdateCheckResult.UpdateAvailable:
+                        AppHasUpdate = true;
+                        AppCheckStatus = "Ny version tillgänglig – uppdatera när du vill.";
+                        OnPropertyChanged(nameof(AppUpdateText));
+                        UpdateAppCommand.RefreshCanExecute();
+                        break;
+
+                    case AppUpdateCheckResult.UpToDate:
+                        AppHasUpdate = false;
+                        AppCheckStatus = "Senaste versionen är installerad.";
+                        OnPropertyChanged(nameof(AppUpdateText));
+                        break;
+
+                    case AppUpdateCheckResult.Error:
+                        AppHasUpdate = false;
+                        AppCheckStatus = interactive ? "Kunde inte kontrollera uppdateringar." : null;
+                        OnPropertyChanged(nameof(AppUpdateText));
+                        break;
+
+                    case AppUpdateCheckResult.NotAvailable:
+                        // Non-Velopack install (dotnet run / portable): silently hide.
+                        AppCheckStatus = null;
+                        AppHasUpdate = false;
+                        OnPropertyChanged(nameof(AppUpdateText));
+                        break;
+                }
+            });
+        }
+        catch
+        {
+            OnUi(() =>
+            {
+                AppBusy = false;
+                if (interactive)
+                {
+                    AppCheckStatus = "Kunde inte kontrollera uppdateringar.";
+                }
+            });
+        }
+    }
+
+    /// <summary>Applies the found update and restarts the app (user-initiated only).</summary>
+    private async Task UpdateAppAsync()
+    {
+        if (AppBusy || !AppHasUpdate)
+        {
+            return;
+        }
+
+        OnUi(() =>
+        {
+            AppBusy = true;
+            AppCheckStatus = "Uppdaterar... Appen startar om när den är klar.";
+        });
+
+        try
+        {
+            await _appUpdateService.ApplyUpdateAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.For(typeof(SettingsViewModel)).LogError(ex, "Uppdatering misslyckades");
+            OnUi(() =>
+            {
+                AppBusy = false;
+                AppCheckStatus = "Uppdateringen misslyckades.";
+            });
+        }
+    }
+
+    private static void OnUi(Action action)
+    {
+        if (App.MainWindowInstance?.DispatcherQueue is { } queue)
+        {
+            if (queue.HasThreadAccess)
+            {
+                action();
+            }
+            else
+            {
+                queue.TryEnqueue(() => action());
+            }
+        }
+        else
+        {
+            action();
+        }
     }
 }

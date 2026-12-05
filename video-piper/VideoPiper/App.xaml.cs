@@ -1,6 +1,9 @@
 using System;
 using Microsoft.Extensions.Logging;
 using Uno.Resizetizer;
+#if WINDOWS
+using Velopack;
+#endif
 
 namespace VideoPiper;
 
@@ -51,6 +54,12 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+#if WINDOWS
+        // Velopack bootstrap: handles installer hooks (first-run, update, uninstall)
+        // and must run before any UI is created. No-op when not Velopack-installed.
+        VelopackApp.Build().Run();
+#endif
+
         // Initialize the ambient logging factory (no-op in release builds).
         InitializeLogging();
 
@@ -115,6 +124,7 @@ public partial class App : Application
                 {
                     // Services (interface -> implementation, singleton).
                     services.AddSingleton<Services.IToolUpdateService, Services.ToolUpdateService>();
+                    services.AddSingleton<Services.IAppUpdateService, Services.AppUpdateService>();
                     services.AddSingleton<Services.ISystemService, Services.SystemService>();
                     services.AddSingleton<Services.IDownloadService, Services.DownloadService>();
                     services.AddSingleton<Services.ILibraryDownloadService, Services.LibraryDownloadService>();

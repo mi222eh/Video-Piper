@@ -26,6 +26,10 @@ public sealed partial class MainPage : Page
     private readonly CdBurnViewModel _burnVm;
     // Not readonly: assigned when the library view is first built (lazy mode init, #40).
     private TextBox? _searchBox;
+    // App-update banner state (built once from the SettingsViewModel).
+    private Border? _updateBanner;
+    private bool _updateBannerDismissed;
+
 
     public MainPage()
     {
@@ -36,6 +40,7 @@ public sealed partial class MainPage : Page
         _simpleVm = App.Host.Services.GetRequiredService<MainViewModel>();
         _libraryVm = App.Host.Services.GetRequiredService<LibraryViewModel>();
         _settingsVm = App.Host.Services.GetRequiredService<SettingsViewModel>();
+        _settingsVm.PropertyChanged += OnSettingsVmPropertyChanged;
         _burnVm = App.Host.Services.GetRequiredService<CdBurnViewModel>();
 
         // Lazy mode init (#40): the views are empty slots until their mode is
@@ -109,6 +114,11 @@ public sealed partial class MainPage : Page
         // burn view models start their work when their mode is first
         // activated (#40).
         _ = _simpleVm.InitializeAsync();
+
+        // App-update check: non-blocking, off the UI thread. The result surfaces as a
+        // dismissible banner on the settings page (see SyncUpdateBanner). Silently
+        // skipped for non-Velopack installs (dotnet run / portable).
+        _ = _settingsVm.CheckAppAsync(interactive: false);
     }
 
     private void OnShellPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -189,6 +199,138 @@ public sealed partial class MainPage : Page
         {
             _settingsView.Children.Add(BuildSettingsView(_settingsVm));
             _ = _settingsVm.InitializeAsync();
+        }
+    }
+
+    /// <summary>
+    /// Builds the app-update banner (dismissible, non-modal) and mirrors its state
+    /// from the SettingsViewModel: shown when a newer version was found, updated in
+    /// place when the check status changes.
+    /// </summary>
+    private Border BuildUpdateBanner()
+    {
+        var status = new TextBlock()
+            .Text(x => x.Binding(() => _settingsVm.AppCheckStatus))
+            .FontSize(12)
+            .TextWrapping(TextWrapping.Wrap)
+            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"));
+
+        var banner = new Border()
+            .CornerRadius(new CornerRadius(10))
+            .Padding(new Thickness(12, 10, 12, 10))
+            .Background(ThemeResource.Get<Brush>("VpWarningBgBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpWarningBorderBrush"))
+            .BorderThickness(new Thickness(1))
+            .Visibility(Visibility.Collapsed)
+            .Child(
+                new Grid()
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto }
+                    )
+                    .ColumnSpacing(12)
+                    .Children(
+                        new Border()
+                            .Grid(column: 0)
+                            .Width(36)
+                            .Height(36)
+                            .CornerRadius(new CornerRadius(8))
+                            .Background(ThemeResource.Get<Brush>("LayerFillColorDefaultBrush"))
+                            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+                            .BorderThickness(new Thickness(1))
+                            .Child(
+                                new FontIcon()
+                                    .Glyph("\uE77C")
+                                    .FontSize(15)
+                                    .Foreground(ThemeResource.Get<Brush>("VpWarningBrush"))
+                                    .HorizontalAlignment(HorizontalAlignment.Center)
+                                    .VerticalAlignment(VerticalAlignment.Center)
+                            ),
+                        new StackPanel()
+                            .Grid(column: 1)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Spacing(3)
+                            .Children(
+                                new TextBlock()
+                                    .Text("Ny version tillgänglig")
+                                    .FontSize(13)
+                                    .FontWeight(FontWeights.SemiBold),
+                                status
+                            ),
+                        new StackPanel()
+                            .Grid(column: 2)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Spacing(6)
+                            .Children(
+                                // Explicit user action — never auto-applied.
+                                new Button()
+                                    .MinHeight(32)
+                                    .Padding(new Thickness(10, 6, 10, 6))
+                                    .CornerRadius(new CornerRadius(6))
+                                    .Command(x => x.Binding(() => _settingsVm.UpdateAppCommand))
+                                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                                    .Content(
+                                        new StackPanel()
+                                            .Orientation(Orientation.Horizontal)
+                                            .Spacing(6)
+                                            .Children(
+                                                new ProgressRing()
+                                                    .Width(14)
+                                                    .Height(14)
+                                                    .IsActive(x => x.Binding(() => _settingsVm.AppBusy))
+                                                    .Visibility(x => x.Binding(() => _settingsVm.AppBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
+                                                new TextBlock()
+                                                    .Text(x => x.Binding(() => _settingsVm.AppBusy).Convert(b => b ? "Uppdaterar..." : "Uppdatera nu"))
+                                                    .FontSize(13)
+                                                    .FontWeight(FontWeights.SemiBold)
+                                            )
+                                    ),
+                                WithTip(
+                                    new Button()
+                                        .MinHeight(32)
+                                        .Padding(new Thickness(10, 6, 10, 6))
+                                        .CornerRadius(new CornerRadius(6))
+                                        .Command(new RelayCommand(() =>
+                                        {
+                                            _updateBannerDismissed = true;
+                                            if (_updateBanner is { } b)
+                                            {
+                                                b.Visibility = Visibility.Collapsed;
+                                            }
+                                        }))
+                                        .Content(
+                                            new FontIcon()
+                                                .Glyph("\uE711")
+                                                .FontSize(12)
+                                        ),
+                                    "Stäng")
+                            )
+                    )
+            );
+
+        _updateBanner = banner;
+        SyncUpdateBanner();
+        return banner;
+    }
+
+    /// <summary>Mirrors the VM's app-update state into the banner.</summary>
+    private void SyncUpdateBanner()
+    {
+        if (_updateBanner is null)
+        {
+            return;
+        }
+
+        var show = !_updateBannerDismissed && _settingsVm.AppHasUpdate && _settingsVm.AppCheckStatus is { Length: > 0 };
+        _updateBanner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnSettingsVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(SettingsViewModel.AppCheckStatus) or nameof(SettingsViewModel.AppBusy))
+        {
+            SyncUpdateBanner();
         }
     }
 
@@ -2593,9 +2735,9 @@ public sealed partial class MainPage : Page
     /// <summary>
     /// Settings page (Inställningar): one card per managed tool (yt-dlp, ffmpeg) with
     /// installed/latest version, a status line, and per-tool "check for updates" buttons.
-    /// Updates are also checked automatically once per day in the background.
+    /// The app's own update check lives here too ("Leta efter uppdateringar" + banner).
     /// </summary>
-    private static Grid BuildSettingsView(SettingsViewModel vm)
+    private Grid BuildSettingsView(SettingsViewModel vm)
     {
         var header = new Grid()
             .ColumnDefinitions(
@@ -2654,7 +2796,127 @@ public sealed partial class MainPage : Page
                                 header,
                                 BuildToolCard(vm.YtDlp),
                                 BuildToolCard(vm.Ffmpeg),
+                                BuildAppUpdateCard(vm),
+                                BuildUpdateBanner(),
                                 BuildLibrarySettingsCard(vm)
+                            )
+                    )
+            );
+    }
+
+    /// <summary>
+    /// Settings card for the app itself: installed version, "Leta efter uppdateringar"
+    /// (check) button, and an "Uppdatera nu" (apply) button that only appears after a
+    /// newer version was found. The check is never forced — the user decides.
+    /// </summary>
+    private Border BuildAppUpdateCard(SettingsViewModel vm)
+    {
+        var statusText = new TextBlock()
+            .Text(x => x.Binding(() => vm.AppCheckStatus))
+            .FontSize(12)
+            .TextWrapping(TextWrapping.Wrap)
+            .Foreground(x => x.Binding(() => vm.AppCheckStatus).Convert(s =>
+                string.IsNullOrEmpty(s)
+                    ? BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))
+                    : s.Contains("misslyckades")
+                        ? BrushFromResource("VpErrorBrush", new SolidColorBrush(Colors.OrangeRed))
+                        : BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))))
+            .Visibility(x => x.Binding(() => vm.AppCheckStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
+
+        return new Border()
+            .DataContext(vm)
+            .CornerRadius(new CornerRadius(10))
+            .Padding(new Thickness(12, 10, 12, 10))
+            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .BorderThickness(new Thickness(1))
+            .Child(
+                new Grid()
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto }
+                    )
+                    .ColumnSpacing(12)
+                    .Children(
+                        new Border()
+                            .Grid(column: 0)
+                            .Width(36)
+                            .Height(36)
+                            .CornerRadius(new CornerRadius(8))
+                            .Background(ThemeResource.Get<Brush>("LayerFillColorDefaultBrush"))
+                            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+                            .BorderThickness(new Thickness(1))
+                            .Child(
+                                new FontIcon()
+                                    .Glyph("\uE777")
+                                    .FontSize(15)
+                                    .Foreground(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush"))
+                                    .HorizontalAlignment(HorizontalAlignment.Center)
+                                    .VerticalAlignment(VerticalAlignment.Center)
+                            ),
+                        new StackPanel()
+                            .Grid(column: 1)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Spacing(3)
+                            .Children(
+                                new TextBlock()
+                                    .Text("appen")
+                                    .FontSize(14)
+                                    .FontWeight(FontWeights.SemiBold),
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.AppInstalledText))
+                                    .FontSize(12)
+                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .Visibility(x => x.Binding(() => vm.AppInstalledText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible)),
+                                statusText
+                            ),
+                        new StackPanel()
+                            .Grid(column: 2)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Spacing(6)
+                            .Children(
+                                // Explicit user action — shown only after a newer version was found.
+                                new Button()
+                                    .MinHeight(32)
+                                    .Padding(new Thickness(10, 6, 10, 6))
+                                    .CornerRadius(new CornerRadius(6))
+                                    .Visibility(x => x.Binding(() => vm.AppHasUpdate).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
+                                    .Command(x => x.Binding(() => vm.UpdateAppCommand))
+                                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                                    .Content(
+                                        new StackPanel()
+                                            .Orientation(Orientation.Horizontal)
+                                            .Spacing(6)
+                                            .Children(
+                                                new ProgressRing()
+                                                    .Width(14)
+                                                    .Height(14)
+                                                    .IsActive(x => x.Binding(() => vm.AppBusy))
+                                                    .Visibility(x => x.Binding(() => vm.AppBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
+                                                new TextBlock()
+                                                    .Text(x => x.Binding(() => vm.AppBusy).Convert(b => b ? "Uppdaterar..." : "Uppdatera nu"))
+                                                    .FontSize(13)
+                                                    .FontWeight(FontWeights.SemiBold)
+                                            )
+                                    ),
+                                new Button()
+                                    .MinHeight(32)
+                                    .Padding(new Thickness(10, 6, 10, 6))
+                                    .CornerRadius(new CornerRadius(6))
+                                    .Command(x => x.Binding(() => vm.CheckAppCommand))
+                                    .IsEnabled(x => x.Binding(() => vm.AppBusy).Convert(b => !b))
+                                    .Content(
+                                        new StackPanel()
+                                            .Orientation(Orientation.Horizontal)
+                                            .Spacing(6)
+                                            .Children(
+                                                new FontIcon().Glyph("\uE895").FontSize(12),
+                                                new TextBlock()
+                                                    .Text(x => x.Binding(() => vm.AppCheckText))
+                                                    .FontSize(13)
+                                            )
+                                    )
                             )
                     )
             );

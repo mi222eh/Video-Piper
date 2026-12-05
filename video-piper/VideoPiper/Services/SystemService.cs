@@ -40,17 +40,11 @@ public sealed class SystemService : ISystemService
     {
         get
         {
-#if WINDOWS || HAS_UNO
-            try
-            {
-                return Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "Tools");
-            }
-            catch
-            {
-                // Fallback to LocalApplicationData
-            }
-#endif
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoPiper", "Tools");
+            // User data lives in the roaming AppData folder (%AppData%\VideoPiper\Tools),
+            // NOT %LocalAppData%\VideoPiper — the latter is Velopack's install root when
+            // the app is Velopack-installed and gets replaced/uninstalled with it.
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VideoPiper", "Tools");
             Directory.CreateDirectory(dir);
             return dir;
         }
@@ -189,17 +183,10 @@ public static class ToolUpdatesPrefs
     {
         get
         {
-#if WINDOWS || HAS_UNO
-            try
-            {
-                return Path.Combine(Windows.Storage.ApplicationData.Current.LocalFolder.Path, "tools.json");
-            }
-            catch
-            {
-                // Fallback to LocalApplicationData
-            }
-#endif
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoPiper");
+            // See ToolsDirectory: user data lives in %AppData%\VideoPiper, not the
+            // Velopack install root under %LocalAppData%.
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VideoPiper");
             Directory.CreateDirectory(dir);
             return Path.Combine(dir, "tools.json");
         }

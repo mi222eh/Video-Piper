@@ -127,30 +127,12 @@ def cmd_publish(args: argparse.Namespace) -> int:
     return run_dotnet(cmd, root)
 
 
-def find_iscc() -> str | None:
-    """Locate the Inno Setup compiler (ISCC.exe)."""
-    found = shutil.which("iscc")
-    if found:
-        return found
-    candidates = [
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles(x86)", "")) / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles", "")) / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 7" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles", "")) / "Inno Setup 7" / "ISCC.exe",
-    ]
-    for c in candidates:
-        if c.is_file():
-            return str(c)
-    return None
-
-
 def cmd_installer(args: argparse.Namespace) -> int:
-    """Package the standalone Release into a Windows Setup installer and portable ZIP.
+    """Package the standalone Release into a Velopack installer and portable ZIP.
 
     Delegates to ``installer/build_installer.py``, preferring ``uv run`` so no
     Python environment setup is required. The script handles publish
-    freshness, icon generation, Inno Setup discovery and the build itself.
+    freshness, icon generation, Velopack packaging and the build itself.
     """
     if platform.system() != "Windows":
         print("error: building the Windows installer is only supported on Windows.", file=sys.stderr)
@@ -176,10 +158,12 @@ def cmd_installer(args: argparse.Namespace) -> int:
         cmd.append("--publish")
     if getattr(args, "zip_only", False):
         cmd.append("--zip-only")
-    if getattr(args, "setup_only", False):
-        cmd.append("--setup-only")
+    if getattr(args, "velopack_only", False):
+        cmd.append("--velopack-only")
     if getattr(args, "msi", False):
         cmd.append("--msi")
+    if getattr(args, "upload", False):
+        cmd.append("--upload")
     return subprocess.call(cmd)
 
 
@@ -220,11 +204,15 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     uv_detail = uv if uv else "not found (optional; `vpp installer` falls back to the current Python)"
     print(f"  {uv_status} {'uv':<10} {uv_detail}")
 
-    # Inno Setup (needed for `vpp installer`'s Setup executable; ZIP works without it)
-    iscc = find_iscc()
-    iscc_status = "[ OK ]" if iscc else "[MISS]"
-    iscc_detail = iscc if iscc else "not found (`winget install JRSoftware.InnoSetup` for the Setup exe, or use --zip-only)"
-    print(f"  {iscc_status} {'Inno Setup':<10} {iscc_detail}")
+    # Velopack CLI (needed for `vpp installer`'s Setup executable; ZIP works without it)
+    vpk = shutil.which("vpk")
+    if not vpk:
+        tool_exe = Path.home() / ".dotnet" / "tools" / "vpk.exe"
+        if tool_exe.is_file():
+            vpk = str(tool_exe)
+    vpk_status = "[ OK ]" if vpk else "[MISS]"
+    vpk_detail = vpk if vpk else "not found (`dotnet tool install --global vpk`, or use --zip-only)"
+    print(f"  {vpk_status} {'Velopack':<10} {vpk_detail}")
 
     # Project root sanity
     try:
@@ -272,13 +260,14 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Produce a self-contained bundle (default: framework-dependent).")
     p_pub.set_defaults(func=cmd_publish)
 
-    p_inst = sub.add_parser("installer", help="Build Windows setup installer or portable distribution package.")
-    p_inst.add_argument("-v", "--app-version", default="3.0.0", help="Version string for installer (default: 3.0.0).")
+    p_inst = sub.add_parser("installer", help="Build Windows Velopack installer or portable distribution package.")
+    p_inst.add_argument("-v", "--app-version", default="3.2.0", help="Version string for installer (default: 3.2.0).")
     p_inst.add_argument("-o", "--output", help="Output directory for packages (default: installer/output).")
     p_inst.add_argument("--publish", action="store_true", help="Force a fresh `vpp publish` before packaging.")
     p_inst.add_argument("--zip-only", action="store_true", help="Build portable ZIP archive only.")
-    p_inst.add_argument("--setup-only", action="store_true", help="Build Inno Setup executable only.")
-    p_inst.add_argument("--msi", action="store_true", help="Also build the WiX per-user MSI.")
+    p_inst.add_argument("--velopack-only", action="store_true", help="Build the Velopack installer only.")
+    p_inst.add_argument("--msi", action="store_true", help="Also build the legacy WiX per-user MSI.")
+    p_inst.add_argument("--upload", action="store_true", help="Also upload the Velopack release to GitHub Releases (needs GITHUB_TOKEN).")
     p_inst.set_defaults(func=cmd_installer)
 
     p_doc = sub.add_parser("doctor", help="Check prerequisites (.NET SDK, yt-dlp, ffmpeg, Inno Setup).")

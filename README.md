@@ -43,14 +43,15 @@ cd video-piper
 dotnet publish VideoPiper/VideoPiper.csproj -c Release -r win-x64 --self-contained true -o ./publish
 ```
 
-### Install & Package (Python + uv / Inno Setup)
+### Install & Package (Velopack)
 Package with the stdlib-only Python builder (run via `uv` — no environment setup):
 
 ```bash
-# Portable ZIP + Windows Setup installer (publishes first if the bundle is stale)
+# Velopack installer + portable ZIP (publishes first if the bundle is stale)
 uv run --no-project installer/build_installer.py
 
-# Flags: --publish (force republish) · --zip-only · --setup-only · -o <dir>
+# Flags: --publish (force republish) · --zip-only · --velopack-only · --msi (legacy)
+#        --upload (publish to GitHub Releases; needs GITHUB_TOKEN) · -o <dir>
 ```
 
 Or via the `vpp` CLI (`tools/vpp`):
@@ -59,16 +60,41 @@ Or via the `vpp` CLI (`tools/vpp`):
 vpp installer
 ```
 
-Install a portable build (Start menu / desktop shortcuts, Add/Remove registration):
+The Velopack build produces, in `installer/output/`:
+
+- `VideoPiper-<ver>-Setup.exe` — **the installer**. One click, per-user
+  (installs to `%LocalAppData%\VideoPiper`, no admin/UAC prompt), registers in
+  *Apps & Features*, and starts the app when done.
+- `VideoPiper-<ver>-full.nupkg` + `releases.win.json` — the update feed. The
+  app can check it for newer versions (see below).
+- `VideoPiper-Portable.zip` — Velopack's own portable bundle.
+
+The portable ZIP (`VideoPiper-<ver>-win-x64-portable.zip`) is a plain
+copy-and-run archive. Install it manually with:
 
 ```bash
 python installer/install.py            # from the extracted ZIP
 python installer/install.py --uninstall
 ```
 
-Prereq for the Setup `.exe`: Inno Setup 6 (`winget install JRSoftware.InnoSetup`) —
-the portable ZIP builds without it. The installer icon is regenerated from
-`app-icon.png` on demand via `uv run --with Pillow installer/convert_icon.py`.
+Prereq for the installer: the Velopack CLI, installed on demand via
+`dotnet tool install --global Velopack.Cli` (the build script does this
+automatically). The portable ZIP builds without it. The installer icon is
+regenerated from `app-icon.png` on demand via
+`uv run --with Pillow installer/convert_icon.py`.
+
+### Auto-update (Velopack)
+
+Velopack releases are served from GitHub Releases. To enable silent in-app
+updates, add the `Velopack` NuGet package to the app and initialise it at
+startup, pointing an `UpdateManager` at the repo
+(`https://github.com/mi222eh/Video-Piper`). See
+[docs.velopack.io](https://docs.velopack.io/integrating/overview) for the
+integration snippet. Publishing a new release is a single command:
+
+```bash
+uv run --no-project installer/build_installer.py --upload
+```
 
 ### ⚠️ Unsigned binaries — "Windows protected your PC"
 
@@ -77,14 +103,15 @@ Authenticode-signed** (this is a personal/hobby project, so no code-signing cert
 configured). Windows will show a blue **"Windows protected your PC"** / **"Open File – Security
 Warning"** dialog the first time you run a downloaded copy, because the publisher can't be
 verified. This is expected and safe — the warning appears for *any* unsigned program, not
-because something is wrong.
+because something is wrong. No installer format removes this warning; only a trusted
+code-signing certificate does.
 
 **To install anyway:**
 1. Click **"More info"** on the warning dialog.
 2. Click **"Run anyway"**.
 
-The Setup `.exe` installs per-user (no admin required). If Windows still blocks it, right-click
-the file → **Properties** → tick **Unblock** → **OK**, then run it again.
+The Velopack `Setup.exe` installs per-user (no admin required). If Windows still blocks it,
+right-click the file → **Properties** → tick **Unblock** → **OK**, then run it again.
 
 > A locally *built* copy (from source, not downloaded) carries no Mark-of-the-Web and runs
 > without any prompt.

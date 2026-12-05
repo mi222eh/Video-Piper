@@ -1,17 +1,22 @@
 """Build script for Video Piper installers and distribution packages.
 
 Generates:
-1. Portable distribution ZIP archive (`VideoPiper-<ver>-win-x64-portable.zip`)
+1. Velopack release (`installer/output/`): a per-user, one-click
+   `VideoPiper-<ver>-Setup.exe` installer (no admin/UAC, installs to
+   `%LocalAppData%\\VideoPiper`), the `.nupkg` update package, a portable
+   bundle, and the `releases.win.json` update feed. This is the recommended
+   installer — the .NET-native equivalent of Squirrel.Windows (Electron).
+2. Portable distribution ZIP archive (`VideoPiper-<ver>-win-x64-portable.zip`)
    with embedded `install.py` and a Swedish README.
-2. Windows Setup installer (`VideoPiper-Setup-<ver>.exe`) via Inno Setup.
-3. Optional WiX per-user MSI (`VideoPiper-<ver>-win-x64.msi`) with `--msi`
+3. Legacy WiX per-user MSI (`VideoPiper-<ver>-win-x64.msi`) with `--msi`
    (built by `installer/msi/VideoPiper.wixproj`, WiX 3.14 required).
 
 Usage (uv recommended — no Python environment setup required):
 
-    uv run --no-project installer/build_installer.py              # ZIP + Setup
+    uv run --no-project installer/build_installer.py              # Velopack + ZIP
     uv run --no-project installer/build_installer.py --zip-only   # portable ZIP only
-    uv run --no-project installer/build_installer.py --setup-only # Inno Setup exe only
+    uv run --no-project installer/build_installer.py --velopack-only  # Velopack only
+    uv run --no-project installer/build_installer.py --upload     # also publish to GitHub
     vpp installer                                                 # same, via the vpp CLI
 
 A plain `python installer/build_installer.py` works too, as long as
@@ -19,21 +24,24 @@ A plain `python installer/build_installer.py` works too, as long as
 
 The script itself is stdlib-only. `Pillow` is fetched on demand via
 `uv run --with Pillow` when the installer icon has to be (re)generated —
-that step needs `uv` on PATH.
+that step needs `uv` on PATH. The Velopack CLI (`Velopack.Cli` .NET tool) is
+installed on demand via `dotnet tool install --global Velopack.Cli`.
 
 Flags:
-    -v/--app-version    Version string (default: 3.1.0)
+    -v/--app-version    Version string (default: 3.2.0)
     -o/--output         Output directory (default: installer/output)
     --publish           Force a fresh `dotnet publish` even if the bundle is current
     --zip-only          Build the portable ZIP archive only
-    --setup-only        Build the Inno Setup executable only
+    --velopack-only     Build the Velopack release only
+    --msi               Also build the legacy WiX per-user MSI
+    --upload            Also upload the Velopack release to GitHub Releases
+                        (requires GITHUB_TOKEN / GH_TOKEN env var)
     --regenerate-icon   Regenerate installer/app.ico from app-icon.png
-    --install-iscc      If ISCC is not found, try `winget install JRSoftware.InnoSetup`
 
 Code signing (Authenticode): without a signature, Windows SmartScreen shows
 "Windows protected your PC" for the Setup exe and any downloaded exe. Provide a
 PFX certificate to sign the app exe (before packaging) and the Setup exe
-(after ISCC). Configuration, in order of precedence:
+(after packing). Configuration, in order of precedence:
 
     --sign-pfx PATH            ...or env VPP_SIGN_PFX (required to enable signing)
     --sign-password SECRET     ...or env VPP_SIGN_PFX_PASSWORD
@@ -62,11 +70,17 @@ import sys
 import zipfile
 from pathlib import Path
 
+from velopack import (  # noqa: E402  (same-directory module)
+    APP_ID as VELOPACK_APP_ID,
+    DEFAULT_REPO_URL,
+    build_velopack,
+    upload_github,
+)
+
 APP_NAME = "Video Piper"
-APP_VERSION = "3.1.0"
+APP_VERSION = "3.2.0"
 APP_EXE = "VideoPiper.exe"
 WINDOWS_TFM = "net10.0-windows10.0.26100"
-SETUP_BASENAME = "VideoPiper-Setup"
 ZIP_BASENAME = "VideoPiper"
 
 SOURCE_EXTS = {".cs", ".xaml", ".csproj", ".props"}
@@ -136,40 +150,6 @@ def require_uv() -> str:
             "       Install it: https://docs.astral.sh/uv/"
         )
     return uv
-
-
-def find_iscc(auto_install: bool = False) -> str | None:
-    found = shutil.which("iscc")
-    if found:
-        return found
-    candidates = [
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles(x86)", "")) / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles", "")) / "Inno Setup 6" / "ISCC.exe",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 7" / "ISCC.exe",
-        Path(os.environ.get("ProgramFiles", "")) / "Inno Setup 7" / "ISCC.exe",
-    ]
-    for c in candidates:
-        if c.is_file():
-            return str(c)
-    if auto_install:
-        winget = shutil.which("winget")
-        if winget:
-            print("Inno Setup not found — attempting `winget install JRSoftware.InnoSetup`...")
-            subprocess.run(
-                [
-                    winget, "install", "--id", "JRSoftware.InnoSetup", "--exact",
-                    "--silent", "--accept-package-agreements", "--accept-source-agreements",
-                ],
-                check=False,
-            )
-            found = shutil.which("iscc")
-            if found:
-                return found
-            for c in candidates:
-                if c.is_file():
-                    return str(c)
-    return None
 
 
 def new_source_mtime(src_dir: Path) -> float:
@@ -341,37 +321,28 @@ Avinstallera:
     return zip_path
 
 
-def build_inno_setup(repo_root: Path, publish_dir: Path, output_dir: Path, version: str,
-                     auto_install: bool) -> Path:
-    iscc = find_iscc(auto_install=auto_install)
-    if not iscc:
-        raise SystemExit(
-            "Error: Inno Setup compiler (ISCC.exe) not found.\n"
-            "       Install it via `winget install JRSoftware.InnoSetup`\n"
-            "       or download from https://jrsoftware.org/isdl.php\n"
-            "       (use --zip-only to build just the portable ZIP)"
-        )
-    print(f"[OK] Inno Setup compiler: {iscc}")
+def build_velopack_release(repo_root: Path, publish_dir: Path, output_dir: Path, version: str,
+                           channel: str = "win", release_notes: Path | None = None) -> list[Path]:
+    """Package the published bundle with Velopack (per-user one-click installer).
 
-    iss_file = repo_root / "installer" / "VideoPiper.iss"
-    setup_name = f"{SETUP_BASENAME}-{version}"
-    cmd = [
-        iscc,
-        "/Qp",
-        f"/DMyAppVersion={version}",
-        f"/DSourceDir={publish_dir}",
-        f"/O{output_dir}",
-        f"/F{setup_name}",
-        str(iss_file),
+    Returns the list of release artifacts produced in ``output_dir``.
+    """
+    build_velopack(
+        repo_root,
+        publish_dir,
+        output_dir,
+        version,
+        channel=channel,
+        release_notes=release_notes,
+    )
+    artifacts = [
+        output_dir / f"{VELOPACK_APP_ID}-{channel}-Setup.exe",
+        output_dir / f"{VELOPACK_APP_ID}-{version}-full.nupkg",
+        output_dir / f"{VELOPACK_APP_ID}-{channel}-Portable.zip",
+        output_dir / f"releases.{channel}.json",
+        output_dir / f"assets.{channel}.json",
     ]
-    print(f"\nBuilding Inno Setup installer: {setup_name}.exe...")
-    print("$ " + " ".join(cmd), file=sys.stderr)
-    subprocess.run(cmd, check=True)
-
-    expected = output_dir / f"{setup_name}.exe"
-    if not expected.is_file():
-        raise SystemExit(f"Error: expected installer was not produced: {expected}")
-    return expected
+    return [p for p in artifacts if p.is_file()]
 
 
 def build_msi(repo_root: Path, publish_dir: Path, output_dir: Path, version: str) -> Path:
@@ -421,30 +392,36 @@ def build_msi(repo_root: Path, publish_dir: Path, output_dir: Path, version: str
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="build_installer.py",
-        description="Build Video Piper portable ZIP and Windows Setup installer.",
+        description="Build Video Piper portable ZIP and Velopack installer.",
     )
     parser.add_argument("-v", "--app-version", default=APP_VERSION,
                         help=f"Version string (default: {APP_VERSION}).")
     parser.add_argument("-o", "--output", help="Output directory (default: installer/output).")
     parser.add_argument("--publish", action="store_true", help="Force a fresh dotnet publish.")
     parser.add_argument("--zip-only", action="store_true", help="Build portable ZIP archive only.")
-    parser.add_argument("--setup-only", action="store_true", help="Build Inno Setup executable only.")
+    parser.add_argument("--velopack-only", action="store_true",
+                        help="Build the Velopack release only (no portable ZIP).")
     parser.add_argument("--msi", action="store_true",
-                        help="Also build the WiX per-user MSI (Windows host, WiX 3.14 required).")
+                        help="Also build the legacy WiX per-user MSI (Windows host, WiX 3.14 required).")
+    parser.add_argument("--upload", action="store_true",
+                        help="Also upload the Velopack release to GitHub Releases "
+                             "(requires GITHUB_TOKEN / GH_TOKEN env var).")
+    parser.add_argument("--channel", default="win",
+                        help="Velopack update channel (default: win).")
+    parser.add_argument("--repo-url", default=DEFAULT_REPO_URL,
+                        help=f"GitHub repo URL for --upload (default: {DEFAULT_REPO_URL}).")
     parser.add_argument("--regenerate-icon", action="store_true",
                         help="Regenerate installer/app.ico from app-icon.png (needs uv).")
-    parser.add_argument("--install-iscc", action="store_true",
-                        help="Try `winget install JRSoftware.InnoSetup` if ISCC is not found.")
     parser.add_argument("--sign-pfx", help="PFX code-signing certificate (or env VPP_SIGN_PFX).")
     parser.add_argument("--sign-password", help="PFX password (or env VPP_SIGN_PFX_PASSWORD).")
     parser.add_argument("--sign-timestamp-url", default=None,
                         help=f"RFC 3161 timestamp server (default: {DEFAULT_TIMESTAMP_URL}).")
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
-    if args.zip_only and args.setup_only:
-        parser.error("--zip-only and --setup-only are mutually exclusive.")
-    if args.setup_only and platform.system() != "Windows":
-        parser.error("the Windows Setup installer can only be built on a Windows host.")
+    if args.zip_only and args.velopack_only:
+        parser.error("--zip-only and --velopack-only are mutually exclusive.")
+    if args.velopack_only and platform.system() != "Windows":
+        parser.error("the Velopack installer can only be built on a Windows host.")
 
     repo_root = find_repo_root()
     publish_dir = repo_root / "video-piper" / "publish"
@@ -479,15 +456,24 @@ def main(argv: list[str] | None = None) -> int:
     if signing:
         sign_files(signtool, signing, [publish_dir / APP_EXE], "app exe (pre-package)")
 
-    if not args.setup_only:
+    if not args.velopack_only:
         results.append(build_portable_zip(publish_dir, output_dir, args.app_version))
 
     if not args.zip_only:
-        setup_exe = build_inno_setup(repo_root, publish_dir, output_dir, args.app_version,
-                                     auto_install=args.install_iscc)
+        release_notes = repo_root / "installer" / "release-notes.md"
+        velopack_artifacts = build_velopack_release(
+            repo_root, publish_dir, output_dir, args.app_version,
+            channel=args.channel,
+            release_notes=release_notes if release_notes.is_file() else None,
+        )
         if signing:
-            sign_files(signtool, signing, [setup_exe], "Setup exe (post-build)")
-        results.append(setup_exe)
+            sign_files(signtool, signing, [p for p in velopack_artifacts if p.suffix == ".exe"],
+                       "Velopack Setup exe (post-pack)")
+        results.extend(velopack_artifacts)
+
+        if args.upload:
+            upload_github(output_dir, args.app_version, repo_url=args.repo_url,
+                          channel=args.channel)
 
     if args.msi:
         msi = build_msi(repo_root, publish_dir, output_dir, args.app_version)

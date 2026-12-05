@@ -52,10 +52,10 @@ Video-Piper/
 ├── app-icon.png               # App icon
 ├── app-splashscreen.png       # Splash screen asset
 ├── installer/
-│   ├── build_installer.py # Python builder: publish + portable ZIP + Inno Setup exe (run with `uv run --no-project`)
+│   ├── build_installer.py # Python builder: publish + portable ZIP + Velopack installer (run with `uv run --no-project`)
+│   ├── velopack.py       # Velopack packaging helper (vpk CLI wrapper: pack + optional GitHub upload)
 │   ├── convert_icon.py    # PNG → multi-resolution .ico for the installer (run with `uv run --with Pillow`)
 │   ├── install.py         # Portable-ZIP helper: Start menu / desktop shortcuts + Add/Remove registration
-│   ├── VideoPiper.iss     # Inno Setup script (Swedish + English, lzma2/ultra64)
 │   └── app.ico            # Installer icon (generated from app-icon.png; cached)
 ├── tools/
 │   └── vpp/                   # `vpp` CLI — Python project manager (build/run/publish/installer)
@@ -158,12 +158,12 @@ uv tool install -e .     # or: python3 -m pip install -e .   (adds `vpp` to PATH
 
 | Task | Command (run from anywhere in the repo) |
 |:---|:---|
-| **Check prerequisites** (.NET SDK, yt-dlp, ffmpeg, uv, Inno Setup) | `vpp doctor` |
+| **Check prerequisites** (.NET SDK, yt-dlp, ffmpeg, uv, Velopack CLI) | `vpp doctor` |
 | **Build (auto-selects target per OS)** | `vpp build` |
 | **Full rebuild / clean first** | `vpp build --no-incremental` · `vpp build --clean` |
 | **Run the app** | `vpp run` |
 | **Publish standalone exe** (win-x64, Release) | `vpp publish` (`--self-contained` for a full bundle) |
-| **Build Installer & Packages** | `vpp installer` (runs `installer/build_installer.py` via `uv`; flags `--publish`, `--zip-only`, `--setup-only`) |
+| **Build Installer & Packages** | `vpp installer` (runs `installer/build_installer.py` via `uv`; flags `--publish`, `--zip-only`, `--velopack-only`, `--msi`, `--upload`) |
 | **Install via Python** | `python .\installer\install.py` (`--uninstall` to remove) |
 
 Use `-c/--configuration` (default `Debug`) or `-f/--framework` to override. The
@@ -178,7 +178,7 @@ raw `dotnet` equivalents below remain available if you prefer not to install the
 | **Build Skia desktop target** (any OS) | `dotnet build -f net10.0` |
 | **Run** | `dotnet run --project VideoPiper/VideoPiper.csproj` |
 | **Publish Windows exe** | `dotnet publish -f net10.0-windows10.0.26100 -c Release -r win-x64 --self-contained true -o ./publish` |
-| **Build Installer & Packages** | `uv run --no-project ../installer/build_installer.py` (Setup exe + portable ZIP; `--zip-only` / `--setup-only`) |
+| **Build Installer & Packages** | `uv run --no-project ../installer/build_installer.py` (Velopack installer + portable ZIP; `--zip-only` / `--velopack-only` / `--upload`) |
 | **Install / Uninstall via Python** | `python ../installer/install.py` / `python ../installer/install.py --uninstall` |
 | **Launch smoke check** (Windows; one command that answers "does the app build and start" — builds the Release WinUI project when the exe is missing, then fails non-zero if the app exits within the liveness window — default 15 s after it appears — or never appears at all; on failure prints the exit code and the faulting module / exception code from the Application event log) | `powershell -NoProfile -ExecutionPolicy Bypass -File tools\smoke-launch.ps1` (from the repo root; defaults to the Release WinUI build — pass `-Exe <path> [-WaitSeconds N]` to override) |
 

@@ -13,7 +13,7 @@
     <Company>Video Piper</Company>
     <Product>Video Piper</Product>
     <AssemblyTitle>Video Piper</AssemblyTitle>
-    <FileVersion>3.1.0.0</FileVersion>
+    <FileVersion>3.2.0.0</FileVersion>
 
     <OutputType>Exe</OutputType>
     <UnoSingleProject>true</UnoSingleProject>
@@ -23,8 +23,8 @@
     <!-- App Identifier -->
     <ApplicationId>com.videopiper.app</ApplicationId>
     <!-- Versions -->
-    <ApplicationDisplayVersion>3.1.0</ApplicationDisplayVersion>
-    <ApplicationVersion>4</ApplicationVersion>
+    <ApplicationDisplayVersion>3.2.0</ApplicationDisplayVersion>
+    <ApplicationVersion>5</ApplicationVersion>
     <!-- Package Publisher -->
     <ApplicationPublisher>Video Piper</ApplicationPublisher>
     <!-- Package Description -->
@@ -52,6 +52,8 @@
   <ItemGroup>
     <!-- Used by the ambient Log facade (version via central package management). -->
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    <!-- Velopack: per-user installer + auto-update bootstrap (Windows target only;
+         the net10.0 Skia target does not need it and vpk only packages win-x64). -->
+    <PackageReference Include="Velopack" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'" />
   </ItemGroup>
-
 </Project>

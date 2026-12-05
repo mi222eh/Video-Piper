@@ -42,17 +42,12 @@ public static class PreferencesService
     {
         get
         {
-#if WINDOWS || HAS_UNO
-            try
-            {
-                return Windows.Storage.ApplicationData.Current.LocalFolder.Path;
-            }
-            catch
-            {
-                // Fallback to LocalApplicationData
-            }
-#endif
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoPiper");
+            // Store user data in the roaming AppData folder (%AppData%\VideoPiper), NOT
+            // %LocalAppData%\VideoPiper: the latter is Velopack's install root when the
+            // app is Velopack-installed, and Velopack replaces/uninstalls that whole
+            // folder on update/uninstall (see docs.velopack.io preserved-files).
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VideoPiper");
             Directory.CreateDirectory(dir);
             return dir;
         }
