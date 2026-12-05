@@ -84,10 +84,10 @@ public static class SafeWorkingDirectory
     }
 
     /// <summary>
-    /// <c>true</c> when any ancestor directory of <paramref name="path"/> is a reparse
-    /// point (junction, symlink, or one-click installer). Windows may mark such paths as
-    /// untrusted for child-process CWD resolution (WinError 448) even when the parent
-    /// process can enumerate them.
+    /// <c>true</c> when <paramref name="path"/> itself or any ancestor directory is a
+    /// reparse point (junction, symlink, or one-click installer). Windows may mark such
+    /// paths as untrusted for child-process CWD resolution (WinError 448) even when the
+    /// parent process can enumerate them.
     /// </summary>
     internal static bool HasReparseAncestor(string path)
     {

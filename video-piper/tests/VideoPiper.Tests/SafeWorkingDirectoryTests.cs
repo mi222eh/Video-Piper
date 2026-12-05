@@ -71,7 +71,14 @@ public class SafeWorkingDirectoryTests
     [TestMethod]
     public void HasReparseAncestor_NormalPath_ReturnsFalse()
     {
-        // A normal temp path has no reparse-point ancestors.
+        // A normal temp path has no reparse-point ancestors. Skip if the test
+        // environment's TEMP itself descends through a junction (redirected/OneDrive
+        // profiles) — the check would then correctly return true, which is not a bug.
+        if (SafeWorkingDirectory.HasReparseAncestor(_tempRoot))
+        {
+            Assert.Inconclusive("TEMP descends through a reparse point on this machine");
+        }
+
         Assert.IsFalse(SafeWorkingDirectory.HasReparseAncestor(_tempRoot));
     }
 
@@ -81,7 +88,7 @@ public class SafeWorkingDirectoryTests
         // Create a junction and verify detection. Skip on platforms without symlink support.
         if (!OperatingSystem.IsWindows())
         {
-            return;
+            Assert.Inconclusive("junction test requires Windows");
         }
 
         var target = Path.Combine(_tempRoot, "junction-target");
@@ -98,19 +105,33 @@ public class SafeWorkingDirectoryTests
                 CreateNoWindow = true,
             };
             using var p = System.Diagnostics.Process.Start(psi)!;
-            p.WaitForExit();
-            if (p.ExitCode != 0)
+            if (!p.WaitForExit(10_000))
             {
-                // Junction creation failed (permissions, etc.) — skip.
-                return;
+                p.Kill(entireProcessTree: true);
+                Assert.Inconclusive("mklink timed out");
             }
 
+            if (p.ExitCode != 0)
+            {
+                Assert.Inconclusive("mklink /J failed (permissions?)");
+            }
+
+            // Drain the redirected streams to avoid a deadlock on larger output.
+            p.StandardOutput.ReadToEnd();
+            p.StandardError.ReadToEnd();
+
+            // Create a real child inside the junction so the ancestor walk is exercised
+            // on an existing path (not the fail-safe for a non-existent path).
+            var child = Path.Combine(link, "child");
+            Directory.CreateDirectory(child);
+
             Assert.IsTrue(SafeWorkingDirectory.HasReparseAncestor(link), "junction itself should be detected");
-            Assert.IsTrue(SafeWorkingDirectory.HasReparseAncestor(Path.Combine(link, "child")), "child of junction should be detected");
+            Assert.IsTrue(SafeWorkingDirectory.HasReparseAncestor(child), "existing child of junction should be detected");
             Assert.IsFalse(SafeWorkingDirectory.IsUsable(link), "IsUsable should reject a path under a junction");
         }
         finally
         {
+            try { Directory.Delete(Path.Combine(link, "child")); } catch { }
             try { Directory.Delete(link); } catch { }
             try { Directory.Delete(target, recursive: true); } catch { }
         }

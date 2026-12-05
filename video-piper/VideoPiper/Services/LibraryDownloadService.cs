@@ -264,7 +264,9 @@ public sealed class LibraryDownloadService : ILibraryDownloadService
         catch (InvalidOperationException ex) when (IsUntrustedReparsePoint(ex))
         {
             // WinError 448: the working directory descends through an untrusted reparse
-            // point. Retry once with the safe fallback (verified temp directory).
+            // point. The child fails at CreateProcess time (before any output), so the
+            // retry is clean — no partial lines were emitted. Retry once with the safe
+            // fallback directory (verified temp path).
             var safeDir = SafeWorkingDirectory.Resolve(null);
             Log.For(typeof(LibraryDownloadService)).LogWarning(
                 "WinError 448 med arbetsmapp {0} — provar säker mapp {1}", workingDirectory, safeDir);
