@@ -70,6 +70,25 @@ Prereq for the Setup `.exe`: Inno Setup 6 (`winget install JRSoftware.InnoSetup`
 the portable ZIP builds without it. The installer icon is regenerated from
 `app-icon.png` on demand via `uv run --with Pillow installer/convert_icon.py`.
 
+### ⚠️ Unsigned binaries — "Windows protected your PC"
+
+The installers and portable ZIP on the [Releases](../../releases) page are **not
+Authenticode-signed** (this is a personal/hobby project, so no code-signing certificate is
+configured). Windows will show a blue **"Windows protected your PC"** / **"Open File – Security
+Warning"** dialog the first time you run a downloaded copy, because the publisher can't be
+verified. This is expected and safe — the warning appears for *any* unsigned program, not
+because something is wrong.
+
+**To install anyway:**
+1. Click **"More info"** on the warning dialog.
+2. Click **"Run anyway"**.
+
+The Setup `.exe` installs per-user (no admin required). If Windows still blocks it, right-click
+the file → **Properties** → tick **Unblock** → **OK**, then run it again.
+
+> A locally *built* copy (from source, not downloaded) carries no Mark-of-the-Web and runs
+> without any prompt.
+
 ---
 
 ## 📖 Documentation & Architecture
