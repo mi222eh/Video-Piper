@@ -91,4 +91,36 @@ internal static class CdBurnHelpers
 
         return string.Format(CultureInfo.GetCultureInfo("sv-SE"), "{0:0.0} GB", bytes / (double)gb);
     }
+
+    /// <summary>
+    /// Free space in bytes on the drive containing <paramref name="dirPath"/>, or
+    /// null when the drive is not ready or its state cannot be read.
+    /// </summary>
+    internal static long? GetAvailableFreeSpace(string dirPath)
+    {
+        try
+        {
+            var info = new DriveInfo(new DirectoryInfo(dirPath).Root.FullName);
+            return info.IsReady ? info.AvailableFreeSpace : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// True when the drive containing <paramref name="dirPath"/> has at least
+    /// <paramref name="requiredBytes"/> free. Fails closed when the drive state
+    /// cannot be read — a staging copy that cannot be verified must not start.
+    /// </summary>
+    internal static bool HasEnoughFreeSpace(string dirPath, long requiredBytes)
+    {
+        if (requiredBytes <= 0)
+        {
+            return true;
+        }
+
+        return GetAvailableFreeSpace(dirPath) is { } free && free >= requiredBytes;
+    }
 }

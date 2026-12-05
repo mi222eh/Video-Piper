@@ -159,18 +159,47 @@ public sealed class CdBurnService : ICdBurnService
                 return new CdBurnResult(false, "Filerna överstiger det lediga utrymmet på skivan.");
             }
 
-            stagingFolder = Path.Combine(SafeWorkingDirectory.Resolve(null), "videopiper-burn-" + Guid.NewGuid().ToString("N"));
+            var stagingRoot = SafeWorkingDirectory.Resolve(null);
+            stagingFolder = Path.Combine(stagingRoot, "videopiper-burn-" + Guid.NewGuid().ToString("N"));
+
+            // The stage copy adds the full selection to the temp drive before any
+            // optical work; refuse up front instead of failing mid-copy.
+            var freeOnStagingDrive = CdBurnHelpers.GetAvailableFreeSpace(stagingRoot);
+            if (freeOnStagingDrive is null || freeOnStagingDrive.Value < totalBytes)
+            {
+                return new CdBurnResult(false, freeOnStagingDrive is { } s
+                    ? $"Inte tillräckligt med ledigt utrymme på {stagingRoot} ({CdBurnHelpers.FormatFileSize(totalBytes)} krävs, {CdBurnHelpers.FormatFileSize(s)} ledigt)."
+                    : $"Kunde inte kontrollera det lediga utrymmet på {stagingRoot}.");
+            }
+
             Directory.CreateDirectory(stagingFolder);
 
             // Copy the selected files into a staging folder so IMAPI2 can AddTree from it.
             // Filenames keep their extensions; the disc reads them as data files.
             var copiedCount = 0;
-            foreach (var src in audioFilePaths)
+            try
             {
-                var dst = Path.Combine(stagingFolder, Path.GetFileName(src));
-                File.Copy(src, dst, overwrite: true);
-                copiedCount++;
-                onProgress(new CdBurnProgress(0, "Kopierar…", Path.GetFileName(src), audioFilePaths.Count, copiedCount));
+                foreach (var src in audioFilePaths)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var dst = Path.Combine(stagingFolder, Path.GetFileName(src));
+                    File.Copy(src, dst, overwrite: true);
+                    copiedCount++;
+                    onProgress(new CdBurnProgress(0, "Kopierar…", Path.GetFileName(src), audioFilePaths.Count, copiedCount));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return new CdBurnResult(false, "Avbrutet.");
+            }
+            catch (Exception ex)
+            {
+                // The finally below removes the partial staging folder.
+                Log.For(typeof(CdBurnService)).LogError(ex, "Staging-kopieringen misslyckades");
+                var failingFile = copiedCount < audioFilePaths.Count
+                    ? Path.GetFileName(audioFilePaths[copiedCount])
+                    : "okänd fil";
+                return new CdBurnResult(false, $"Kunde inte förbereda filerna ({failingFile}).");
             }
 
             // Capture COM objects on the calling thread; IMAPI2 is not thread-safe for the
