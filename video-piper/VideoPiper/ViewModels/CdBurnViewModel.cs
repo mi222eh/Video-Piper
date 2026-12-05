@@ -3,14 +3,30 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
+#if WINDOWS
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml.Media;
+#endif
 using VideoPiper.Models;
 using VideoPiper.Services;
 
 namespace VideoPiper.ViewModels;
+
+/// <summary>
+/// What the burn view model reads from the library: downloaded audio items become
+/// burn candidates. <see cref="LibraryViewModel"/> implements it; unit tests use a
+/// stub (the VM compiles into the test project, which cannot reference the full VM).
+/// </summary>
+public interface IBurnTrackSource : INotifyPropertyChanged
+{
+    /// <summary>Library items (the burn list reads the audio-complete subset).</summary>
+    ObservableCollection<LibraryItem> Items { get; }
+
+    /// <summary>True once a library root has been chosen.</summary>
+    bool IsRootSet { get; }
+}
 
 /// <summary>
 /// One row in the burn track list: a library item converted to a burn candidate. The
@@ -67,7 +83,7 @@ public sealed class BurnTrackItem : INotifyPropertyChanged
 public sealed class CdBurnViewModel : INotifyPropertyChanged
 {
     private readonly ICdBurnService _service;
-    private readonly LibraryViewModel _libraryViewModel;
+    private readonly IBurnTrackSource _trackSource;
 
     private List<CdBurnDriveInfo> _drives = new();
     private int _selectedDriveIndex = -1;
@@ -94,10 +110,10 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
     public RelayCommand CancelBurnCommand { get; }
     public RelayCommand ResetCommand { get; }
 
-    public CdBurnViewModel(ICdBurnService service, LibraryViewModel libraryViewModel)
+    public CdBurnViewModel(ICdBurnService service, IBurnTrackSource trackSource)
     {
         _service = service;
-        _libraryViewModel = libraryViewModel;
+        _trackSource = trackSource;
 
         RefreshDrivesCommand = new RelayCommand(RefreshDrivesAsync);
         SelectAllCommand = new RelayCommand(() => { SelectAll(); return Task.CompletedTask; }, () => Tracks.Count > 0 && !IsBusy);
@@ -107,8 +123,8 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
         CancelBurnCommand = new RelayCommand(CancelBurn, () => IsBusy);
         ResetCommand = new RelayCommand(() => { ResetResult(); return Task.CompletedTask; }, () => IsComplete || HasError);
 
-        _libraryViewModel.PropertyChanged += OnLibraryPropertyChanged;
-        _libraryViewModel.Items.CollectionChanged += OnItemsCollectionChanged;
+        _trackSource.PropertyChanged += OnLibraryPropertyChanged;
+        _trackSource.Items.CollectionChanged += OnItemsCollectionChanged;
     }
 
     // ─── Drives ─────────────────────────────────────────────────────────────
@@ -490,7 +506,7 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
 
     private string? GetAudioFilePath(string itemId)
     {
-        var item = _libraryViewModel.Items.FirstOrDefault(i => i.Id == itemId);
+        var item = _trackSource.Items.FirstOrDefault(i => i.Id == itemId);
         return item is { HasAudioFile: true } ? item.AudioFilePath : null;
     }
 
@@ -502,7 +518,7 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
         {
             var selected = new HashSet<string>(_selectedIds);
             Tracks.Clear();
-            var audioItems = _libraryViewModel.Items
+            var audioItems = _trackSource.Items
                 .Where(i => i.HasAudioFile && i.Status == ItemStatus.Complete)
                 .OrderByDescending(i => i.AddedUtc);
 
@@ -551,7 +567,7 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
 
     private void OnLibraryPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(LibraryViewModel.IsRootSet))
+        if (e.PropertyName is nameof(IBurnTrackSource.IsRootSet))
         {
             RefreshTracks();
         }
@@ -605,6 +621,14 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
 
     // ─── Helpers ─────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// Pluggable UI-posting hook, the same pattern as <c>LibraryItem.PostToUi</c>:
+    /// unit tests set it to run the update inline so observable state is
+    /// deterministic. The app leaves it null; the dispatcher logic below then
+    /// applies (the VM compiles into the test project, which has no Uno App).
+    /// </summary>
+    public static Action<Action>? UiPoster;
+
     // Marshals observable-state updates to the UI thread. A missing dispatcher
     // is a programming error: the update is DROPPED (logged, and asserted in
     // debug builds) instead of being run inline - inline execution would raise
@@ -613,6 +637,13 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
     // window exists, so this path should be unreachable.
     private static void OnUi(Action action)
     {
+        if (UiPoster is { } poster)
+        {
+            poster(action);
+            return;
+        }
+
+#if WINDOWS
         if (App.MainWindowInstance?.DispatcherQueue is { } queue)
         {
             if (queue.HasThreadAccess)
@@ -629,6 +660,9 @@ public sealed class CdBurnViewModel : INotifyPropertyChanged
             Debug.Assert(false, "OnUi invoked with no dispatcher - UI update dropped");
             Log.For(typeof(CdBurnViewModel)).LogError("OnUi invoked with no dispatcher; UI update dropped");
         }
+#else
+        Log.For(typeof(CdBurnViewModel)).LogError("OnUi invoked without a UI poster; update dropped");
+#endif
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

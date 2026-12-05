@@ -125,6 +125,9 @@ public partial class App : Application
                     // View models (resolved from App.Host.Services by MainPage).
                     services.AddSingleton<ViewModels.MainViewModel>();
                     services.AddSingleton<ViewModels.LibraryViewModel>();
+                    // The burn VM takes the library as its track source; forward the
+                    // existing singleton so it sees the same instance.
+                    services.AddSingleton<ViewModels.IBurnTrackSource>(sp => sp.GetRequiredService<ViewModels.LibraryViewModel>());
                     services.AddSingleton<ViewModels.SettingsViewModel>();
                     services.AddSingleton<ViewModels.CdBurnViewModel>();
                 }));
