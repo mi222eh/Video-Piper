@@ -527,11 +527,11 @@ public sealed partial class MainPage : Page
             .CornerRadius(new CornerRadius(8))
             .Padding(new Thickness(12, 10, 12, 10))
             .Background(x => x.Binding(() => vm.IsSuccess).Convert(s => s
-                ? BrushFromResource("VpSuccessBgBrush", new SolidColorBrush(ColorHelper.FromArgb(34, 34, 197, 94)))
-                : BrushFromResource("VpErrorBgBrush", new SolidColorBrush(ColorHelper.FromArgb(34, 239, 68, 68)))))
+                ? BrushFromResource("VpSuccessBgBrush", VpColors.Base("success").Bg)
+                : BrushFromResource("VpErrorBgBrush", VpColors.Base("error").Bg)))
             .BorderBrush(x => x.Binding(() => vm.IsSuccess).Convert(s => s
-                ? BrushFromResource("VpSuccessBorderBrush", new SolidColorBrush(ColorHelper.FromArgb(102, 34, 197, 94)))
-                : BrushFromResource("VpErrorBorderBrush", new SolidColorBrush(ColorHelper.FromArgb(102, 239, 68, 68)))))
+                ? BrushFromResource("VpSuccessBorderBrush", VpColors.Base("success").Border)
+                : BrushFromResource("VpErrorBorderBrush", VpColors.Base("error").Border)))
             .BorderThickness(new Thickness(1))
             .Visibility(x => x.Binding(() => vm.ShowResult).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
             .Child(
@@ -548,8 +548,8 @@ public sealed partial class MainPage : Page
                             .Glyph(x => x.Binding(() => vm.IsSuccess).Convert(s => s ? "\uE73E" : "\uE74B"))
                             .FontSize(20)
                             .Foreground(x => x.Binding(() => vm.IsSuccess).Convert(s => s
-                                ? BrushFromResource("VpSuccessBrush", new SolidColorBrush(ColorHelper.FromArgb(255, 34, 197, 94)))
-                                : BrushFromResource("VpErrorBrush", new SolidColorBrush(ColorHelper.FromArgb(255, 239, 68, 68)))))
+                                ? BrushFromResource("VpSuccessBrush", VpColors.Base("success").Solid)
+                                : BrushFromResource("VpErrorBrush", VpColors.Base("error").Solid)))
                             .Grid(column: 0)
                             .VerticalAlignment(VerticalAlignment.Center),
                         new StackPanel()
@@ -2616,11 +2616,11 @@ public sealed partial class MainPage : Page
                     .Background(x => x.Binding(() => shell.ToolStatus).Convert(v =>
                         string.IsNullOrEmpty(v) || v.StartsWith("yt-dlp v", StringComparison.OrdinalIgnoreCase)
                             ? BrushFromResource("ControlFillColorSecondaryBrush", new SolidColorBrush(Colors.Transparent))
-                            : BrushFromResource("VpWarningBgBrush", new SolidColorBrush(ColorHelper.FromArgb(34, 234, 179, 8)))))
+                            : BrushFromResource("VpWarningBgBrush", VpColors.Base("warning").Bg)))
                     .BorderBrush(x => x.Binding(() => shell.ToolStatus).Convert(v =>
                         string.IsNullOrEmpty(v) || v.StartsWith("yt-dlp v", StringComparison.OrdinalIgnoreCase)
                             ? BrushFromResource("CardStrokeColorDefaultBrush", new SolidColorBrush(Colors.Transparent))
-                            : BrushFromResource("VpWarningBorderBrush", new SolidColorBrush(ColorHelper.FromArgb(102, 234, 179, 8)))))
+                            : BrushFromResource("VpWarningBorderBrush", VpColors.Base("warning").Border)))
                     .BorderThickness(new Thickness(1))
                     .Visibility(x => x.Binding(() => shell.ToolStatus).Convert(v => string.IsNullOrEmpty(v) ? Visibility.Collapsed : Visibility.Visible))
                     .Child(
@@ -2634,8 +2634,8 @@ public sealed partial class MainPage : Page
                                     .Height(8)
                                     .Fill(x => x.Binding(() => shell.ToolStatus).Convert(v =>
                                         string.IsNullOrEmpty(v) || v.StartsWith("yt-dlp v", StringComparison.OrdinalIgnoreCase)
-                                            ? BrushFromResource("VpSuccessBrush", new SolidColorBrush(ColorHelper.FromArgb(255, 34, 197, 94)))
-                                            : BrushFromResource("VpWarningBrush", new SolidColorBrush(ColorHelper.FromArgb(255, 234, 179, 8)))))
+                                            ? BrushFromResource("VpSuccessBrush", VpColors.Base("success").Solid)
+                                            : BrushFromResource("VpWarningBrush", VpColors.Base("warning").Solid)))
                                     .VerticalAlignment(VerticalAlignment.Center),
                                 new TextBlock()
                                     .Text(x => x.Binding(() => shell.ToolStatus))
@@ -2817,7 +2817,7 @@ public sealed partial class MainPage : Page
                 string.IsNullOrEmpty(s)
                     ? BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))
                     : s.Contains("misslyckades")
-                        ? BrushFromResource("VpErrorBrush", new SolidColorBrush(Colors.OrangeRed))
+                        ? BrushFromResource("VpErrorBrush", VpColors.Base("error").Solid)
                         : BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))))
             .Visibility(x => x.Binding(() => vm.AppCheckStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
 
@@ -2931,9 +2931,9 @@ public sealed partial class MainPage : Page
                 string.IsNullOrEmpty(s)
                     ? BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))
                     : s.Contains("misslyckades")
-                        ? BrushFromResource("VpErrorBrush", new SolidColorBrush(Colors.OrangeRed))
+                        ? BrushFromResource("VpErrorBrush", VpColors.Base("error").Solid)
                         : s.StartsWith("Ny version tillgänglig", StringComparison.Ordinal)
-                            ? BrushFromResource("VpWarningBrush", new SolidColorBrush(Colors.Gold))
+                            ? BrushFromResource("VpWarningBrush", VpColors.Base("warning").Solid)
                             : BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))))
             .Visibility(x => x.Binding(() => tool.StatusText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
         AutomationProperties.SetLiveSetting(statusText, AutomationLiveSetting.Assertive);
