@@ -29,6 +29,10 @@ public sealed partial class MainPage : Page
     // App-update banner state (built once from the SettingsViewModel).
     private Border? _updateBanner;
     private bool _updateBannerDismissed;
+    // Player stage + queue drawer (built once in the constructor; SyncPlayerStage /
+    // SyncQueueDrawer toggle their visibility with the active mode).
+    private readonly Border _playerStage;
+    private readonly Grid _queueDrawerHost;
 
 
     public MainPage()
@@ -52,6 +56,13 @@ public sealed partial class MainPage : Page
         _burnView = new Grid();
         _settingsView = new Grid();
 
+        // Studio Black shell: 72px nav rail (left, full height) + 48px title strip
+        // (top) + the mode views (center) + the persistent player stage (right column)
+        // + the queue drawer (overlay). SyncModeViews / SyncPlayerStage / SyncQueueDrawer
+        // keep the stage and drawer in sync with the active mode.
+        _playerStage = BuildPlayerStage(_libraryVm);
+        _queueDrawerHost = new Grid();
+
         var viewHost = new Grid()
             .Children(
                 _simpleView,
@@ -61,17 +72,25 @@ public sealed partial class MainPage : Page
             );
 
         var root = new Grid()
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = new GridLength(72) },  // Nav rail
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, // Content column
+                new ColumnDefinition { Width = new GridLength(360) }  // Player stage column
+            )
             .RowDefinitions(
-                new RowDefinition { Height = GridLength.Auto }, // App bar
-                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // Mode views
+                new RowDefinition { Height = new GridLength(48) }, // Title strip
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // Content + stage
             )
             .Children(
-                BuildAppBar(_shell, _simpleVm, _libraryVm).Grid(row: 0),
-                viewHost.Grid(row: 1)
+                BuildNavRail(_shell, _libraryVm).Grid(row: 0, rowSpan: 2, column: 0),
+                BuildTitleStrip(_shell, _simpleVm, _libraryVm).Grid(row: 0, column: 1),
+                viewHost.Grid(row: 1, column: 1),
+                _playerStage.Grid(row: 1, column: 2),
+                _queueDrawerHost.Grid(row: 1, column: 1)
             );
 
         this
-            .Background(ThemeResource.Get<Brush>("VpPageBackgroundBrush"))
+            .Background(ThemeResource.Get<Brush>("VpBgBrush"))
             .Content(root);
 
         // Global keyboard accelerators (#52): work regardless of focus, so keyboard-only
@@ -108,6 +127,7 @@ public sealed partial class MainPage : Page
 
         SyncModeViews();
         _shell.PropertyChanged += OnShellPropertyChanged;
+        _libraryVm.PropertyChanged += OnLibraryVmPropertyChanged;
 
         // MainViewModel's init stays eager: it applies the persisted theme,
         // which must be in place before any view is shown. The library and
@@ -129,6 +149,16 @@ public sealed partial class MainPage : Page
         }
     }
 
+    // The queue drawer is driven by the library VM's queue state (the same properties
+    // the title-strip queue icon mirrors): visible only in library mode with entries.
+    private void OnLibraryVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(LibraryViewModel.HasQueueEntries) or nameof(LibraryViewModel.QueuePanelOpen))
+        {
+            SyncQueueDrawer();
+        }
+    }
+
     private void SyncModeViews()
     {
         if (_shell.SettingsOpen)
@@ -138,6 +168,8 @@ public sealed partial class MainPage : Page
             _libraryView.Visibility = Visibility.Collapsed;
             _burnView.Visibility = Visibility.Collapsed;
             _settingsView.Visibility = Visibility.Visible;
+            SyncPlayerStage();
+            SyncQueueDrawer();
             return;
         }
 
@@ -158,6 +190,29 @@ public sealed partial class MainPage : Page
         _libraryView.Visibility = _shell.IsLibrary ? Visibility.Visible : Visibility.Collapsed;
         _burnView.Visibility = _shell.IsBurn ? Visibility.Visible : Visibility.Collapsed;
         _settingsView.Visibility = Visibility.Collapsed;
+        SyncPlayerStage();
+        SyncQueueDrawer();
+    }
+
+    // The player stage is the library mode's persistent right column: visible while
+    // library mode is active (and settings are closed), hidden in every other mode.
+    private void SyncPlayerStage()
+    {
+        _playerStage.Visibility = _shell.IsLibrary && !_shell.SettingsOpen
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    // The queue drawer overlays the content column while the queue panel is open in
+    // library mode (the VM auto-closes it when every job has finished).
+    private void SyncQueueDrawer()
+    {
+        var open = _shell.IsLibrary && !_shell.SettingsOpen && _libraryVm.HasQueueEntries && _libraryVm.QueuePanelOpen;
+        _queueDrawerHost.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (open && _queueDrawerHost.Children.Count == 0)
+        {
+            _queueDrawerHost.Children.Add(BuildQueueDrawer(_libraryVm));
+        }
     }
 
     // Lazy mode init (#40): a mode's view content is built the first time the
@@ -213,7 +268,7 @@ public sealed partial class MainPage : Page
             .Text(x => x.Binding(() => _settingsVm.AppCheckStatus))
             .FontSize(12)
             .TextWrapping(TextWrapping.Wrap)
-            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"));
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"));
 
         var banner = new Border()
             .CornerRadius(new CornerRadius(10))
@@ -236,8 +291,8 @@ public sealed partial class MainPage : Page
                             .Width(36)
                             .Height(36)
                             .CornerRadius(new CornerRadius(8))
-                            .Background(ThemeResource.Get<Brush>("LayerFillColorDefaultBrush"))
-                            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+                            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+                            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
                             .BorderThickness(new Thickness(1))
                             .Child(
                                 new FontIcon()
@@ -363,7 +418,7 @@ public sealed partial class MainPage : Page
                     {
                         Text = "Filen raderas från datorn och posten tas bort ur biblioteket. Det går inte att ångra.",
                         FontSize = 12,
-                        Foreground = BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray)),
+                        Foreground = BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray)),
                         TextWrapping = TextWrapping.Wrap
                     }
                 }
@@ -431,10 +486,10 @@ public sealed partial class MainPage : Page
             .Spacing(10)
             .Visibility(x => x.Binding(() => vm.HasTracks).Convert(has => has ? Visibility.Collapsed : Visibility.Visible))
             .Children(
-                new FontIcon().Glyph("\uE8D6").FontSize(44).Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new FontIcon().Glyph("\uE8D6").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Inga spår att bränna").FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Ladda ner MP3-filer i biblioteket först — de dyker upp här automatiskt.")
-                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
+                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
             );
 
         var noDrivesHint = new TextBlock()
@@ -463,8 +518,8 @@ public sealed partial class MainPage : Page
         var progressCard = new Border()
             .CornerRadius(new CornerRadius(8))
             .Padding(new Thickness(12, 10, 12, 10))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
             .Visibility(x => x.Binding(() => vm.ShowProgress).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
             .Child(
@@ -492,7 +547,7 @@ public sealed partial class MainPage : Page
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.ProgressCurrentFile).Convert(f => string.IsNullOrEmpty(f) ? string.Empty : $"Fil: {f}"))
                                     .FontSize(11)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     .TextTrimming(TextTrimming.CharacterEllipsis)
                             ),
                         new StackPanel()
@@ -508,7 +563,7 @@ public sealed partial class MainPage : Page
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.ProgressCompletedFiles).Convert(c => $"{c}/{vm.ProgressTotalFiles} filer"))
                                     .FontSize(11)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     .HorizontalAlignment(HorizontalAlignment.Right)
                             )
                     )
@@ -601,10 +656,10 @@ public sealed partial class MainPage : Page
                     .Grid(row: 0)
                     .Spacing(4)
                     .Children(
-                        new TextBlock().Text("Bränn CD").FontSize(17).FontWeight(FontWeights.Bold),
+                        new TextBlock().Text("Bränn CD").FontSize(20).FontWeight(FontWeights.Bold),
                         new TextBlock().Text("Välj biblioteksljudfiler, döp skivan och bränn en audio-CD (Red Book) som spelar i vilken CD-spelare som helst.")
                             .FontSize(12)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                     ),
 
                 // Drive picker row
@@ -671,7 +726,7 @@ public sealed partial class MainPage : Page
                         new TextBlock()
                             .Text(x => x.Binding(() => vm.SelectedCount).Convert(n => $"{n} av {vm.TotalCount} spår vald — {vm.TotalSelectedSizeDisplay}"))
                             .FontSize(12)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                             .VerticalAlignment(VerticalAlignment.Center),
                         new StackPanel()
                             .Grid(column: 1)
@@ -770,181 +825,28 @@ public sealed partial class MainPage : Page
 
     private static Grid BuildLibraryView(LibraryViewModel vm, out TextBox searchBox)
     {
+        // Studio Black: no left sidebar — the section chips live in the collection
+        // header and the folder box in the header row; the browse area is full width.
         var rootGrid = new Grid()
-            .DataContext(vm)
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = new GridLength(230) }, // Left Sidebar Menu Bar
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } // Main Content Area
-            );
+            .DataContext(vm);
 
         rootGrid.Children(
-            BuildLibrarySidebar(vm).Grid(column: 0),
-            BuildLibraryMainContent(vm, out searchBox).Grid(column: 1)
+            BuildLibraryMainContent(vm, out searchBox)
         );
 
         return rootGrid;
     }
 
-    private static Border BuildLibrarySidebar(LibraryViewModel vm)
-    {
-        return new Border()
-            .Background(ThemeResource.Get<Brush>("LayerFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
-            .BorderThickness(new Thickness(0, 0, 1, 0))
-            .Child(
-                new Grid()
-                    .Padding(new Thickness(12, 16, 12, 16))
-                    .RowDefinitions(
-                        new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Nav Menu
-                        new RowDefinition { Height = GridLength.Auto }  // Folder & status
-                    )
-                    .Children(
-                        // Menu items
-                        new StackPanel()
-                            .Grid(row: 0)
-                            .Spacing(4)
-                            .Children(
-                                // Section header: UTFORSKA (secondary, not tertiary:
-                                // tertiary text fails WCAG AA for readable text in light mode).
-                                new TextBlock()
-                                    .Text("UTFORSKA")
-                                    .FontSize(12)
-                                    .FontWeight(FontWeights.SemiBold)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
-                                    .Margin(new Thickness(8, 6, 0, 4)),
-
-                                // Item: YouTube-sökning
-                                BuildSidebarItem(vm, "YouTube-sökning", "\uE721", LibrarySidebarSection.YouTubeSearch, null),
-
-                                // Section header: DITT BIBLIOTEK (secondary, not tertiary).
-                                new TextBlock()
-                                    .Text("DITT BIBLIOTEK")
-                                    .FontSize(12)
-                                    .FontWeight(FontWeights.SemiBold)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
-                                    .Margin(new Thickness(8, 16, 0, 4)),
-
-                                // Item: Alla filer
-                                BuildSidebarItem(vm, "Alla filer", "\uE8B7", LibrarySidebarSection.AllMedia, () => vm.TotalCount.ToString()),
-
-                                // Item: Ljud (MP3)
-                                BuildSidebarItem(vm, "Ljudfiler", "\uE8D6", LibrarySidebarSection.AudioOnly, () => vm.AudioCount.ToString()),
-
-                                // Item: Video (MP4)
-                                BuildSidebarItem(vm, "Videofiler", "\uE714", LibrarySidebarSection.VideoOnly, () => vm.VideoCount.ToString()),
-
-                                // Item: Misslyckades (retry failed)
-                                BuildSidebarItem(vm, "Misslyckades", "\uE783", LibrarySidebarSection.FailedOnly, () => vm.FailedCount.ToString())
-                            ),
-
-                        // Folder & Sync Box (Bottom of sidebar)
-                        BuildSidebarFolderBox(vm).Grid(row: 1)
-                    )
-            );
-    }
-
-    private static Button BuildSidebarItem(LibraryViewModel vm, string label, string glyph, LibrarySidebarSection section, Func<string>? countFunc)
-    {
-        var icon = new FontIcon().Glyph(glyph).FontSize(14).VerticalAlignment(VerticalAlignment.Center);
-        var text = new TextBlock().Text(label).FontSize(13).VerticalAlignment(VerticalAlignment.Center);
-
-        var contentGrid = new Grid()
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto }
-            );
-
-        var left = new StackPanel().Orientation(Orientation.Horizontal).Spacing(10).VerticalAlignment(VerticalAlignment.Center)
-            .Children(icon, text);
-        contentGrid.Children(left.Grid(column: 0));
-
-        if (countFunc is not null)
-        {
-            var badge = new Border()
-                .Grid(column: 1)
-                .Padding(new Thickness(6, 2, 6, 2))
-                .CornerRadius(new CornerRadius(6))
-                .Background(ThemeResource.Get<Brush>("SubtleFillColorSecondaryBrush"))
-                .VerticalAlignment(VerticalAlignment.Center)
-                .Child(
-                    new TextBlock()
-                        .Text(x => x.Binding(() => vm.SidebarCountsVersion).Convert(_ => countFunc()))
-                        .FontSize(12)
-                        .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
-                );
-            contentGrid.Children(badge);
-        }
-
-        var btn = new Button()
-            .HorizontalAlignment(HorizontalAlignment.Stretch)
-            .HorizontalContentAlignment(HorizontalAlignment.Stretch)
-            .Padding(new Thickness(10, 8, 10, 8))
-            .CornerRadius(new CornerRadius(8))
-            .Content(contentGrid);
-
-        btn.Click += (_, _) => vm.ActiveSection = section;
-
-        return btn;
-    }
-
-    private static Border BuildSidebarFolderBox(LibraryViewModel vm)
-    {
-        return new Border()
-            .CornerRadius(new CornerRadius(8))
-            .Padding(new Thickness(10, 8, 10, 8))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
-            .BorderThickness(new Thickness(1))
-            .Child(
-                new StackPanel()
-                    .Spacing(6)
-                    .Children(
-                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
-                            .Children(
-                                new FontIcon().Glyph("\uED25").FontSize(12).Foreground(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush")),
-                                new TextBlock().Text("Biblioteksmapp").FontSize(12).FontWeight(FontWeights.SemiBold)
-                            ),
-                        new TextBlock()
-                            .Text(x => x.Binding(() => vm.RootPathDisplay))
-                            .FontSize(12)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
-                            .TextTrimming(TextTrimming.CharacterEllipsis),
-                        new StackPanel()
-                            .Orientation(Orientation.Horizontal)
-                            .Spacing(4)
-                            .Children(
-                                new Button()
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(8, 4, 8, 4))
-                                    .CornerRadius(new CornerRadius(4))
-                                    .Command(x => x.Binding(() => vm.BrowseCommand))
-                                    .Content(new TextBlock().Text("Byt").FontSize(12)),
-                                new Button()
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(8, 4, 8, 4))
-                                    .CornerRadius(new CornerRadius(4))
-                                    .Command(x => x.Binding(() => vm.OpenRootFolderCommand))
-                                    .Content(new TextBlock().Text("Öppna").FontSize(12)),
-                                WithTip(
-                                    new Button()
-                                        .MinHeight(32) // target size: compact tier (a11y #54)
-                                        .Padding(new Thickness(8, 4, 8, 4))
-                                        .CornerRadius(new CornerRadius(4))
-                                        .Command(x => x.Binding(() => vm.ResyncCommand))
-                                        .Content(new FontIcon().Glyph("\uE895").FontSize(12)),
-                                    "Synchronisera biblioteket")
-                            )
-                    )
-            );
-    }
-
     private static Grid BuildLibraryMainContent(LibraryViewModel vm, out TextBox searchBox)
     {
+        // Studio Black: the browse area is the hero (full width); the player lives in
+        // the persistent right-column stage, so the bottom band only carries the
+        // status cards (error + progress) and the download queue.
         return new Grid()
             .Padding(new Thickness(16, 16, 16, 16))
             .RowDefinitions(
-                new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 260 }, // Main content (hero)
-                new RowDefinition { Height = GridLength.Auto, MinHeight = 340 }                        // Band: player + queue
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Browse hero
+                new RowDefinition { Height = GridLength.Auto }                        // Status band
             )
             .RowSpacing(12)
             .Children(
@@ -976,29 +878,14 @@ public sealed partial class MainPage : Page
                             )
                     ),
 
-                // Band beneath the main content: the player dock (only while an item is
-                // loaded/playing or its file is missing), the selected-item action bar,
-                // the status cards and the download queue.
-                new Grid()
+                // Status band: the error card and the compact progress card (the queue
+                // drawer is an overlay driven by SyncQueueDrawer, not a band row).
+                new StackPanel()
                     .Grid(row: 1)
-                    .RowDefinitions(
-                        new RowDefinition { Height = GridLength.Auto }, // Player
-                        new RowDefinition { Height = GridLength.Auto }, // Selected item action bar
-                        new RowDefinition { Height = GridLength.Auto }, // Status cards
-                        new RowDefinition { Height = GridLength.Auto }  // Download queue
-                    )
-                    .RowSpacing(12)
+                    .Spacing(8)
                     .Children(
-                        BuildPlayerDock(vm).Grid(row: 0),
-                        BuildSelectedItemBar(vm).Grid(row: 1),
-                        new StackPanel()
-                            .Grid(row: 2)
-                            .Spacing(8)
-                            .Children(
-                                BuildLibraryErrorCard(vm),
-                                BuildLibraryProgressCard(vm)
-                            ),
-                        BuildQueuePanel(vm).Grid(row: 3)
+                        BuildLibraryErrorCard(vm),
+                        BuildLibraryProgressCard(vm)
                     )
             );
     }
@@ -1069,7 +956,7 @@ public sealed partial class MainPage : Page
                         new TextBlock()
                             .Text("Format")
                             .FontSize(12)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                             .HorizontalAlignment(HorizontalAlignment.Center),
                         WithTip(
                             new Button()
@@ -1114,7 +1001,7 @@ public sealed partial class MainPage : Page
                 new TextBlock()
                     .Text("Välj en biblioteksmapp först för att kunna ladda ner.")
                     .FontSize(12)
-                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                     .Visibility(x => x.Binding(() => vm.ShowNoRootHint).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
             );
     }
@@ -1128,7 +1015,7 @@ public sealed partial class MainPage : Page
                     .Spacing(2)
                     .Children(
                         new TextBlock().Text("YouTube-sökning").FontSize(16).FontWeight(FontWeights.Bold),
-                        new TextBlock().Text("Sök och spara direkt till ditt bibliotek").FontSize(12).Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                        new TextBlock().Text("Sök och spara direkt till ditt bibliotek").FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                     )
             );
     }
@@ -1161,7 +1048,7 @@ public sealed partial class MainPage : Page
                     .Text(x => x.Binding(() => vm.LocalMatchesHeader))
                     .FontSize(12)
                     .FontWeight(FontWeights.SemiBold)
-                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")),
+                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
                 localList
             );
 
@@ -1186,10 +1073,10 @@ public sealed partial class MainPage : Page
             .Spacing(12)
             .Visibility(x => x.Binding(() => vm.HasSearchResults).Convert(h => h ? Visibility.Collapsed : Visibility.Visible))
             .Children(
-                new FontIcon().Glyph("\uE721").FontSize(44).Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new FontIcon().Glyph("\uE721").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Sök efter musik på YouTube").FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Dina offline-filer matchas medan du skriver. Tryck Sök eller Enter för YouTube-resultat.")
-                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
+                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
             );
 
         var loadingRing = new StackPanel()
@@ -1208,10 +1095,10 @@ public sealed partial class MainPage : Page
             .Spacing(12)
             .Visibility(x => x.Binding(() => vm.ShowNoResults).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
             .Children(
-                new FontIcon().Glyph("\uE916").FontSize(44).Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new FontIcon().Glyph("\uE916").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Inga träffar").FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Hittade inga resultat. Pröv en annan sökterm eller ett annat sökord.")
-                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
+                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
             );
 
         var youtubeArea = new Grid().Children(
@@ -1247,16 +1134,16 @@ public sealed partial class MainPage : Page
             .TextWrapping(TextWrapping.Wrap);
         AutomationProperties.SetLiveSetting(detailErrorText, AutomationLiveSetting.Assertive);
         var thumbnail = new Border()
-            .Width(220)
-            .Height(124)
+            .Width(260)
+            .Height(146)
             .CornerRadius(new CornerRadius(8))
-            .Background(ThemeResource.Get<Brush>("LayerFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
             .VerticalAlignment(VerticalAlignment.Top)
             .Child(
                 new Grid().Children(
-                    new FontIcon().Glyph("\uE714").FontSize(28).HorizontalAlignment(HorizontalAlignment.Center).VerticalAlignment(VerticalAlignment.Center).Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush")),
+                    new FontIcon().Glyph("\uE714").FontSize(28).HorizontalAlignment(HorizontalAlignment.Center).VerticalAlignment(VerticalAlignment.Center).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
                     new Image()
                         .Stretch(Stretch.UniformToFill)
                         .Source(x => x.Binding(() => vm.SelectedSearchResult).Convert(r =>
@@ -1282,7 +1169,7 @@ public sealed partial class MainPage : Page
                             .Text("VIDEO")
                             .FontSize(12)
                             .FontWeight(FontWeights.SemiBold)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")),
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
                         new TextBlock()
                             .Text(x => x.Binding(() => vm.SelectedSearchResult).Convert(r => r?.Title ?? string.Empty))
                             .FontSize(20)
@@ -1291,7 +1178,7 @@ public sealed partial class MainPage : Page
                         new TextBlock()
                             .Text(x => x.Binding(() => vm.SelectedSearchResult).Convert(r => r?.DetailText ?? string.Empty))
                             .FontSize(12)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                             .Visibility(x => x.Binding(() => vm.SelectedSearchResult).Convert(r => !string.IsNullOrEmpty(r?.DetailText) ? Visibility.Visible : Visibility.Collapsed)),
                         new StackPanel()
                             .Orientation(Orientation.Horizontal)
@@ -1387,8 +1274,8 @@ public sealed partial class MainPage : Page
 
         return new Border()
             .CornerRadius(new CornerRadius(10))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
             .Padding(new Thickness(20, 18, 20, 18))
             .Visibility(x => x.Binding(() => vm.HasSelectedSearchResult).Convert(v => v ? Visibility.Visible : Visibility.Collapsed))
@@ -1404,7 +1291,7 @@ public sealed partial class MainPage : Page
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.SearchDetailHint))
                                     .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     .TextWrapping(TextWrapping.Wrap),
                                 actions,
                                 new StackPanel()
@@ -1428,7 +1315,7 @@ public sealed partial class MainPage : Page
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.SelectedSearchResult).Convert(r => r?.Description ?? string.Empty))
                                     .FontSize(13)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     .TextWrapping(TextWrapping.Wrap)
                                     .Visibility(x => x.Binding(() => vm.SelectedSearchResult).Convert(r => !string.IsNullOrEmpty(r?.Description) ? Visibility.Visible : Visibility.Collapsed))
                             )
@@ -1436,6 +1323,11 @@ public sealed partial class MainPage : Page
             );
     }
 
+    /// <summary>
+    /// Studio Black collection header: section chips (Alla filer / Ljudfiler /
+    /// Videofiler / Misslyckades, with counts) on the left, the retry CTA + sort +
+    /// filter + library-folder chip on the right. Replaces the old 230px sidebar.
+    /// </summary>
     private static Grid BuildCollectionHeader(LibraryViewModel vm)
     {
         var localFilterBox = new TextBox()
@@ -1453,51 +1345,180 @@ public sealed partial class MainPage : Page
             }
         };
 
+        // Section chip: glyph + label + count, accent-tinted when active.
+        Button SectionChip(string glyph, string label, LibrarySidebarSection section, Func<string>? countFunc)
+        {
+            var chip = new Button()
+                .MinHeight(36) // target size: compact tier (a11y #54)
+                .Padding(new Thickness(10, 6, 10, 6))
+                .CornerRadius(new CornerRadius(8))
+                .Command(new RelayCommand(() => { vm.ActiveSection = section; return Task.CompletedTask; }))
+                .Background(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == section
+                    ? BrushFromResource("VpAccentBgBrush", new SolidColorBrush(ColorHelper.FromArgb(34, 92, 200, 255)))
+                    : BrushFromResource("VpSurfaceAltBrush", new SolidColorBrush(Colors.Transparent))))
+                .BorderBrush(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == section
+                    ? BrushFromResource("VpAccentBorderBrush", new SolidColorBrush(Colors.Transparent))
+                    : BrushFromResource("VpSurfaceStrokeBrush", new SolidColorBrush(Colors.Transparent))))
+                .BorderThickness(new Thickness(1))
+                .Content(
+                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                        .VerticalAlignment(VerticalAlignment.Center)
+                        .Children(
+                            new FontIcon().Glyph(glyph).FontSize(13).VerticalAlignment(VerticalAlignment.Center),
+                            new TextBlock().Text(label).FontSize(12).FontWeight(FontWeights.SemiBold).VerticalAlignment(VerticalAlignment.Center)
+                        )
+                );
+
+            if (countFunc is not null)
+            {
+                chip.Content = new Grid().Children(
+                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                        .VerticalAlignment(VerticalAlignment.Center)
+                        .Children(
+                            new FontIcon().Glyph(glyph).FontSize(13).VerticalAlignment(VerticalAlignment.Center),
+                            new TextBlock().Text(label).FontSize(12).FontWeight(FontWeights.SemiBold).VerticalAlignment(VerticalAlignment.Center)
+                        ),
+                    new Border()
+                        .HorizontalAlignment(HorizontalAlignment.Right)
+                        .VerticalAlignment(VerticalAlignment.Top)
+                        .Padding(new Thickness(5, 1, 5, 1))
+                        .MinWidth(16)
+                        .CornerRadius(new CornerRadius(6))
+                        .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+                        .Child(
+                            new TextBlock()
+                                .Text(x => x.Binding(() => vm.SidebarCountsVersion).Convert(_ => countFunc()))
+                                .FontSize(11)
+                                .FontWeight(FontWeights.SemiBold)
+                                .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                                .HorizontalAlignment(HorizontalAlignment.Center)
+                        )
+                );
+            }
+
+            return chip;
+        }
+
+        var chips = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(6)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                SectionChip("\uE8B7", "Alla filer", LibrarySidebarSection.AllMedia, () => vm.TotalCount.ToString()),
+                SectionChip("\uE8D6", "Ljudfiler", LibrarySidebarSection.AudioOnly, () => vm.AudioCount.ToString()),
+                SectionChip("\uE714", "Videofiler", LibrarySidebarSection.VideoOnly, () => vm.VideoCount.ToString()),
+                SectionChip("\uE783", "Misslyckades", LibrarySidebarSection.FailedOnly, () => vm.FailedCount.ToString())
+            );
+
+        // Library folder chip: the old sidebar's folder box, demoted to the header.
+        var folderChip = new Border()
+            .CornerRadius(new CornerRadius(8))
+            .Padding(new Thickness(8, 4, 8, 4))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
+            .BorderThickness(new Thickness(1))
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Child(
+                new StackPanel()
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(6)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        new FontIcon().Glyph("\uED25").FontSize(12).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")).VerticalAlignment(VerticalAlignment.Center),
+                        new TextBlock()
+                            .Text(x => x.Binding(() => vm.RootPathDisplay))
+                            .FontSize(11)
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                            .TextTrimming(TextTrimming.CharacterEllipsis)
+                            .MaxWidth(180)
+                            .VerticalAlignment(VerticalAlignment.Center),
+                        WithTip(
+                            new Button()
+                                .MinHeight(28) // target size: compact tier (a11y #54)
+                                .Padding(new Thickness(6, 2, 6, 2))
+                                .CornerRadius(new CornerRadius(4))
+                                .Command(x => x.Binding(() => vm.BrowseCommand))
+                                .Content(new TextBlock().Text("Byt").FontSize(11)),
+                            "Byt biblioteksmapp"),
+                        WithTip(
+                            new Button()
+                                .MinHeight(28) // target size: compact tier (a11y #54)
+                                .MinWidth(28)
+                                .Padding(new Thickness(6, 2, 6, 2))
+                                .CornerRadius(new CornerRadius(4))
+                                .Command(x => x.Binding(() => vm.OpenRootFolderCommand))
+                                .Content(new FontIcon().Glyph("\uE838").FontSize(11)),
+                            "Öppna mapp"),
+                        WithTip(
+                            new Button()
+                                .MinHeight(28) // target size: compact tier (a11y #54)
+                                .MinWidth(28)
+                                .Padding(new Thickness(6, 2, 6, 2))
+                                .CornerRadius(new CornerRadius(4))
+                                .Command(x => x.Binding(() => vm.ResyncCommand))
+                                .Content(new FontIcon().Glyph("\uE895").FontSize(11)),
+                            "Synchronisera biblioteket")
+                    )
+            );
+
         return new Grid()
             .Visibility(x => x.Binding(() => vm.IsCollectionActive).Convert(a => a ? Visibility.Visible : Visibility.Collapsed))
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto }
+            .RowDefinitions(
+                new RowDefinition { Height = GridLength.Auto }, // Chips row
+                new RowDefinition { Height = GridLength.Auto }  // Tools row
             )
-            .ColumnSpacing(8)
+            .RowSpacing(8)
             .Children(
-                new TextBlock()
-                    .Grid(column: 0)
-                    .Text(x => x.Binding(() => vm.SectionTitle))
-                    .FontSize(16)
-                    .FontWeight(FontWeights.Bold)
-                    .VerticalAlignment(VerticalAlignment.Center)
-                    .TextTrimming(TextTrimming.CharacterEllipsis),
+                chips.Grid(row: 0),
+                new Grid()
+                    .Grid(row: 1)
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = GridLength.Auto }
+                    )
+                    .ColumnSpacing(8)
+                    .Children(
+                        new TextBlock()
+                            .Grid(column: 0)
+                            .Text(x => x.Binding(() => vm.SectionTitle))
+                            .FontSize(16)
+                            .FontWeight(FontWeights.Bold)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .TextTrimming(TextTrimming.CharacterEllipsis),
 
-                // Retry failed (failed section only)
-                new Button()
-                    .Grid(column: 1)
-                    .MinHeight(40) // target size: default tier (a11y #54)
-                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
-                    .Padding(new Thickness(10, 6, 10, 6))
-                    .CornerRadius(new CornerRadius(6))
-                    .VerticalAlignment(VerticalAlignment.Center)
-                    .Visibility(x => x.Binding(() => vm.IsFailedActive).Convert(f => f ? Visibility.Visible : Visibility.Collapsed))
-                    .Command(x => x.Binding(() => vm.RetryFailedCommand))
-                    .Content(
-                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
-                            .Children(
-                                new FontIcon().Glyph("\uE72C").FontSize(12),
-                                new TextBlock().Text("Försök igen").FontSize(12).FontWeight(FontWeights.SemiBold)
-                            )
-                    ),
+                        // Retry failed (failed section only)
+                        new Button()
+                            .Grid(column: 1)
+                            .MinHeight(36) // target size: compact tier (a11y #54)
+                            .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                            .Padding(new Thickness(10, 6, 10, 6))
+                            .CornerRadius(new CornerRadius(6))
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Visibility(x => x.Binding(() => vm.IsFailedActive).Convert(f => f ? Visibility.Visible : Visibility.Collapsed))
+                            .Command(x => x.Binding(() => vm.RetryFailedCommand))
+                            .Content(
+                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                                    .Children(
+                                        new FontIcon().Glyph("\uE72C").FontSize(12),
+                                        new TextBlock().Text("Försök igen").FontSize(12).FontWeight(FontWeights.SemiBold)
+                                    )
+                            ),
 
-                // Sort dropdown
-                new ComboBox()
-                    .Grid(column: 2)
-                    .Width(130)
-                    .VerticalAlignment(VerticalAlignment.Center)
-                    .SelectedIndex(x => x.Binding(() => vm.SortIndex).TwoWay())
-                    .ItemsSource(new[] { "Nyast först", "Titel A–Ö", "Längst först" }),
+                        // Sort dropdown
+                        new ComboBox()
+                            .Grid(column: 2)
+                            .Width(130)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .SelectedIndex(x => x.Binding(() => vm.SortIndex).TwoWay())
+                            .ItemsSource(new[] { "Nyast först", "Titel A–Ö", "Längst först" }),
 
-                localFilterBox.Grid(column: 3)
+                        localFilterBox.Grid(column: 3),
+
+                        folderChip.Grid(column: 4)
+                    )
             );
     }
 
@@ -1558,10 +1579,10 @@ public sealed partial class MainPage : Page
             .Spacing(12)
             .Visibility(x => x.Binding(() => vm.ShowCollectionEmptyState).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
             .Children(
-                new FontIcon().Glyph(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == LibrarySidebarSection.FailedOnly ? "\uE783" : "\uE8B7")).FontSize(44).Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new FontIcon().Glyph(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == LibrarySidebarSection.FailedOnly ? "\uE783" : "\uE8B7")).FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text(x => x.Binding(() => vm.EmptyStateTitle)).FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text(x => x.Binding(() => vm.EmptyStateHint))
-                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 emptySearchCta,
                 emptyRetryCta
             );
@@ -1574,11 +1595,11 @@ public sealed partial class MainPage : Page
             .Spacing(12)
             .Visibility(x => x.Binding(() => vm.IsRootSet).Convert(set => set ? Visibility.Collapsed : Visibility.Visible))
             .Children(
-                new FontIcon().Glyph("\uED25").FontSize(44).Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new FontIcon().Glyph("\uED25").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Välj var ditt bibliotek ska sparas").FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Dina nedladdningar lagras i den mapp du väljer. Du kan ändra mappen när som helst under Biblioteksmapp i sidopanelen.")
                     .FontSize(12)
-                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new Button()
                     .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
                     .Padding(new Thickness(14, 9, 14, 9))
@@ -1714,14 +1735,14 @@ public sealed partial class MainPage : Page
         var queueCountText = new TextBlock()
             .Text(x => x.Binding(() => vm.QueueCount).Convert(n => $"{n} i kön"))
             .FontSize(12)
-            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"));
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"));
         AutomationProperties.SetLiveSetting(queueCountText, AutomationLiveSetting.Polite);
 
         return new Border()
             .CornerRadius(new CornerRadius(8))
             .Padding(new Thickness(12, 8, 12, 8))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
             .Visibility(x => x.Binding(() => vm.IsQueueActive).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
             .Child(
@@ -1760,7 +1781,7 @@ public sealed partial class MainPage : Page
                                         new Border()
                                             .Padding(new Thickness(8, 3, 8, 3))
                                             .CornerRadius(new CornerRadius(6))
-                                            .Background(ThemeResource.Get<Brush>("SubtleFillColorSecondaryBrush"))
+                                            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
                                             .Visibility(x => x.Binding(() => vm.QueueCount).Convert(n => n > 0 ? Visibility.Visible : Visibility.Collapsed))
                                             // Polite live region (#55): announced when the queue size changes.
                                             .Child(queueCountText),
@@ -1790,14 +1811,14 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>
-    /// The download queue card: one row per job (queued, downloading, finished) with live per-item
-    /// progress, plus a per-item log panel that opens when a row is clicked.
-    /// Collapses entirely when the queue is empty.
+    /// The download queue drawer: a right-edge overlay (over the content column) with
+    /// one row per job (queued, downloading, finished) with live per-item progress,
+    /// plus a per-item log panel that opens when a row is clicked. Driven by
+    /// SyncQueueDrawer (visible only while the queue panel is open in library mode).
     /// </summary>
-    private static Border BuildQueuePanel(LibraryViewModel vm)
+    private static Border BuildQueueDrawer(LibraryViewModel vm)
     {
         var queueList = new ListView()
-            .Height(190)
             .Padding(new Thickness(4, 4, 4, 4))
             .IsItemClickEnabled(true)
             .ItemsSource(x => x.Binding(() => vm.QueueEntries))
@@ -1816,20 +1837,18 @@ public sealed partial class MainPage : Page
         };
 
         return new Border()
-            .CornerRadius(new CornerRadius(10))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
-            .BorderThickness(new Thickness(1))
+            .CornerRadius(new CornerRadius(12, 0, 0, 12))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
+            .BorderThickness(new Thickness(1, 1, 0, 1))
             .Padding(new Thickness(12, 10, 12, 10))
-            // Hidden by default: the app bar queue icon toggles the panel (vm.QueuePanelOpen;
-            // the VM auto-closes it when every job has finished).
-            .Visibility(x => x.Binding(() => vm.QueuePanelOpen)
-                .Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
+            .HorizontalAlignment(HorizontalAlignment.Stretch)
+            .VerticalAlignment(VerticalAlignment.Stretch)
             .Child(
                 new Grid()
                     .RowDefinitions(
                         new RowDefinition { Height = GridLength.Auto }, // Header: label + count + actions
-                        new RowDefinition { Height = GridLength.Auto }, // Queue rows
+                        new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Queue rows
                         new RowDefinition { Height = GridLength.Auto }  // Per-item log panel
                     )
                     .RowSpacing(8)
@@ -1852,7 +1871,7 @@ public sealed partial class MainPage : Page
                                         new TextBlock()
                                             .Text(x => x.Binding(() => vm.QueueCountText))
                                             .FontSize(12)
-                                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     ),
                                 new StackPanel()
                                     .Grid(row: 0)
@@ -1903,13 +1922,13 @@ public sealed partial class MainPage : Page
             .HorizontalScrollBarVisibility(ScrollBarVisibility.Disabled)
             .Padding(new Thickness(10, 8, 10, 8))
             .CornerRadius(new CornerRadius(8))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorSecondaryBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
             .Content(logText);
 
         var noLogsPlaceholder = new TextBlock()
             .Text("Inga loggar ännu.")
             .FontSize(12)
-            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
             .Visibility(Visibility.Collapsed); // driven in code
 
         var retryButton = new Button()
@@ -2003,124 +2022,18 @@ public sealed partial class MainPage : Page
             );
     }
 
-    private static Border BuildSelectedItemBar(LibraryViewModel vm)
-    {
-        return new Border()
-            .CornerRadius(new CornerRadius(8))
-            .Padding(new Thickness(12, 6, 12, 6))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
-            .BorderThickness(new Thickness(1))
-            .Visibility(x => x.Binding(() => vm.IsItemSelected).Convert(sel => sel ? Visibility.Visible : Visibility.Collapsed))
-            .Child(
-                new Grid()
-                    .ColumnDefinitions(
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = GridLength.Auto }
-                    )
-                    .Children(
-                        new StackPanel()
-                            .Grid(column: 0)
-                            .Orientation(Orientation.Horizontal)
-                            .Spacing(8)
-                            .VerticalAlignment(VerticalAlignment.Center)
-                            .Children(
-                                new FontIcon().Glyph("\uE762").FontSize(12).Foreground(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush")),
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => vm.SelectedItem).Convert(item => item?.Title ?? string.Empty))
-                                    .FontSize(12)
-                                    .FontWeight(FontWeights.SemiBold)
-                                    .TextTrimming(TextTrimming.CharacterEllipsis)
-                            ),
-                        new StackPanel()
-                            .Grid(column: 1)
-                            .Orientation(Orientation.Horizontal)
-                            .Spacing(6)
-                            .Children(
-                                new Button()
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(8, 4, 8, 4))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Command(x => x.Binding(() => vm.PlaySelectedCommand))
-                                    .Content(
-                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                            .Children(new FontIcon().Glyph("\uE768").FontSize(12), new TextBlock().Text("Spela").FontSize(12))
-                                    ),
-                                // Per-item format override: re-download as the other
-                                // format (MP3/MP4) regardless of the global toggle.
-                                new Button()
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(8, 4, 8, 4))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .AutomationProperties(x => x.HelpText("Ladda ner som MP3 (ljud)")) // a11y #51: "MP3" alone is an abbreviation
-                                    .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Audio)))
-                                    .Content(
-                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                            .Children(new FontIcon().Glyph("\uE8D6").FontSize(12), new TextBlock().Text("MP3").FontSize(12))
-                                    ),
-                                new Button()
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(8, 4, 8, 4))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .AutomationProperties(x => x.HelpText("Ladda ner som MP4 (video)")) // a11y #51: "MP4" alone is an abbreviation
-                                    .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Video)))
-                                    .Content(
-                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                            .Children(new FontIcon().Glyph("\uE714").FontSize(12), new TextBlock().Text("MP4").FontSize(12))
-                                    ),
-                                new Button()
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(8, 4, 8, 4))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Command(x => x.Binding(() => vm.OpenFolderSelectedCommand))
-                                    .Content(
-                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                            .Children(new FontIcon().Glyph("\uED25").FontSize(12), new TextBlock().Text("Öppna mapp").FontSize(12))
-                                    ),
-                                // Delete: irreversible when the delete mode removes files
-                                // (the default) — confirm with a dialog that names the
-                                // consequence. Keep-files mode never asks.
-                                WithTip(
-                                    new Button()
-                                        .MinHeight(32) // target size: compact tier (a11y #54)
-                                        .Padding(new Thickness(8, 4, 8, 4))
-                                        .CornerRadius(new CornerRadius(6))
-                                        .Command(new RelayCommand(async () =>
-                                        {
-                                            var item = vm.SelectedItem;
-                                            if (item is null)
-                                            {
-                                                return;
-                                            }
-                                            if (PreferencesService.GetDeleteMode() == DeleteMode.DeleteFiles
-                                                && !await ConfirmDeleteAsync(item.Title))
-                                            {
-                                                return;
-                                            }
-                                            vm.DeleteSelectedCommand.Execute(null);
-                                        }))
-                                        .Content(
-                                            new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                                .Children(new FontIcon().Glyph("\uE74D").FontSize(12), new TextBlock().Text("Ta bort").FontSize(12))
-                                        ),
-                                    "Ta bort ur biblioteket"),
-                                WithTip(
-                                    new Button()
-                                        .MinHeight(32) // target size: compact tier (a11y #54)
-                                        .MinWidth(32)
-                                        .Padding(new Thickness(8, 6, 8, 6))
-                                        .CornerRadius(new CornerRadius(6))
-                                        .Command(x => x.Binding(() => vm.DeselectCommand))
-                                        .Content(new FontIcon().Glyph("\uE711").FontSize(12)),
-                                    "Avmarkera")
-                            )
-                    )
-            );
-    }
 
-
-    private static Border BuildPlayerDock(LibraryViewModel vm)
+    /// <summary>
+    /// Studio Black player stage: the persistent right column of the library mode.
+    /// The video is the hero — a full-width MediaPlayerElement fills the top, with a
+    /// custom transport bar (play/pause, seek slider, volume), the MP3/MP4 kind switch,
+    /// pop-out/close, the selected-item action block and the queue mini-card below.
+    /// The four overlay states (missing file, buffering, stream error, rest state) and
+    /// the pop-out pause contract are preserved from the old dock.
+    /// </summary>
+    private static Border BuildPlayerStage(LibraryViewModel vm)
     {
+        // ── Header: title + source badge + kind switch + pop-out/close ──────────
         var closeButton = new Button()
             .MinHeight(32) // target size: compact tier (a11y #54)
             .MinWidth(32)
@@ -2170,18 +2083,18 @@ public sealed partial class MainPage : Page
         var sourceBadge = new Border()
             .Padding(new Thickness(6, 2, 6, 2))
             .CornerRadius(new CornerRadius(4))
-            .Background(ThemeResource.Get<Brush>("SubtleFillColorSecondaryBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
             .VerticalAlignment(VerticalAlignment.Center)
             .Child(
                 new TextBlock()
                     .Text(x => x.Binding(() => vm.PlayerSourceLabel))
                     .FontSize(12)
                     .FontWeight(FontWeights.SemiBold)
-                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
             );
 
         var titleStack = new StackPanel()
-            .Spacing(1)
+            .Spacing(2)
             .VerticalAlignment(VerticalAlignment.Center)
             .Children(
                 new StackPanel()
@@ -2191,11 +2104,11 @@ public sealed partial class MainPage : Page
                         new FontIcon()
                             .Glyph("\uE768")
                             .FontSize(13)
-                            .Foreground(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush"))
+                            .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
                             .VerticalAlignment(VerticalAlignment.Center),
                         new TextBlock()
                             .Text(x => x.Binding(() => vm.PlayerTitle).Convert(t => string.IsNullOrEmpty(t) ? "Spelar" : t))
-                            .FontSize(12)
+                            .FontSize(14)
                             .FontWeight(FontWeights.SemiBold)
                             .TextTrimming(TextTrimming.CharacterEllipsis)
                             .VerticalAlignment(VerticalAlignment.Center),
@@ -2204,23 +2117,40 @@ public sealed partial class MainPage : Page
                 new TextBlock()
                     .Text(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => s ?? string.Empty))
                     .FontSize(12)
-                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                     .TextTrimming(TextTrimming.CharacterEllipsis)
                     .Visibility(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
             );
 
+        var header = new Grid()
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = GridLength.Auto }
+            )
+            .ColumnSpacing(8)
+            .Children(
+                titleStack.Grid(column: 0),
+                kindSwitch.Grid(column: 1),
+                headerButtons.Grid(column: 2)
+            );
+
+        // ── Video surface + overlays ─────────────────────────────────────────────
+        // MediaPlayerElement is WinUI-only (the Skia target has no media playback),
+        // so the player element AND its transport wiring stay inside #if WINDOWS;
+        // the transport bar below is Windows-only too (see the #if WINDOWS guard
+        // around it). On non-Windows the stage shows the "not supported" note.
 #if WINDOWS
         var dockedPlayer = new MediaPlayerElement()
-            .Grid(row: 1)
-            .Height(360)
+            .Stretch(Stretch.Uniform)
+            .Background(new SolidColorBrush(Colors.Black))
             .Visibility(x => x.Binding(() => vm.IsDockedPlayerVisible).Convert(v => v ? Visibility.Visible : Visibility.Collapsed))
             .AutoPlay(false)
-            .AreTransportControlsEnabled(true)
+            .AreTransportControlsEnabled(false)
             .Source(x => x.Binding(() => vm.PlayerSourceUri).Convert(uri =>
                 string.IsNullOrEmpty(uri)
                     ? null!
                     : Windows.Media.Core.MediaSource.CreateFromUri(new Uri(uri))));
-
         // "Spela" is a view-model event: the element's transport Play is the only way to
         // start playback, and a source set by a binding is not open yet when the event
         // fires. Queue the play and run it on MediaOpened.
@@ -2311,16 +2241,15 @@ public sealed partial class MainPage : Page
 #endif
 
         var missingPrompt = new StackPanel()
-            .Grid(row: 1)
             .Spacing(10)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
             .Visibility(x => x.Binding(() => vm.ShowMissingPrompt).Convert(m => m ? Visibility.Visible : Visibility.Collapsed))
             .Children(
-                new FontIcon().Glyph("\uE895").FontSize(44).Foreground(ThemeResource.Get<Brush>("TextFillColorTertiaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new FontIcon().Glyph("\uE895").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Filen saknas på disk").FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Filen har tagits bort eller flyttats. Ladda ner den igen eller strömma den från YouTube.")
-                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new StackPanel()
                     .Orientation(Orientation.Horizontal)
                     .Spacing(8)
@@ -2329,17 +2258,16 @@ public sealed partial class MainPage : Page
             );
 
         var loadingOverlay = new StackPanel()
-            .Grid(row: 1)
             .Spacing(8)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
             .Visibility(x => x.Binding(() => vm.PlayerIsStreamLoading).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
             .Children(
-                new ProgressRing().Width(34).Height(34).IsActive(true),
+                new ProgressRing().Width(34).Height(34).IsActive(true).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")),
                 new TextBlock()
                     .Text(x => x.Binding(() => vm.PlayerStreamStatus).Convert(s => s ?? "Buffrar..."))
                     .FontSize(12)
-                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
             );
 
         var streamErrorText = new TextBlock()
@@ -2351,7 +2279,6 @@ public sealed partial class MainPage : Page
         AutomationProperties.SetLiveSetting(streamErrorText, AutomationLiveSetting.Assertive);
 
         var streamError = new StackPanel()
-            .Grid(row: 1)
             .Spacing(8)
             .MaxWidth(460)
             .HorizontalAlignment(HorizontalAlignment.Center)
@@ -2369,13 +2296,39 @@ public sealed partial class MainPage : Page
                     .Content(new TextBlock().Text("Försök igen").FontSize(12))
             );
 
+        // Rest state: nothing loaded — never a bare panel.
+        var restState = new StackPanel()
+            .Spacing(10)
+            .HorizontalAlignment(HorizontalAlignment.Center)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Visibility(x => x.Binding(() => vm.IsPlayerVisible).Convert(v => v ? Visibility.Collapsed : Visibility.Visible))
+            .Children(
+                new FontIcon().Glyph("\uE714").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new TextBlock().Text("Inget spelas nu").FontSize(14).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
+                new TextBlock().Text("Välj en video i biblioteket eller sök på YouTube.")
+                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
+            );
+
+        // Pop-out indicator: while the pop-out window is open the docked surface is
+        // hidden — show where the playback went. Closing the pop-out stops playback
+        // (the docked player stays paused; the user presses Play to resume).
+        var popOutIndicator = new StackPanel()
+            .Spacing(8)
+            .HorizontalAlignment(HorizontalAlignment.Center)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Visibility(x => x.Binding(() => vm.PlayerIsPopOut).Convert(p => p ? Visibility.Visible : Visibility.Collapsed))
+            .Children(
+                new FontIcon().Glyph("\uE835").FontSize(32).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new TextBlock().Text("Spelas i eget fönster").FontSize(13).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
+                new TextBlock().Text("Stänger du fönstret stoppas uppspelningen.")
+                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
+            );
+
 #if WINDOWS
         var playerSurface = new Grid()
-            .Grid(row: 1)
-            .Children(dockedPlayer, missingPrompt, loadingOverlay, streamError);
+            .Children(dockedPlayer, missingPrompt, loadingOverlay, streamError, popOutIndicator, restState);
 #else
         var playerSurface = new Grid()
-            .Grid(row: 1)
             .Children(
                 new StackPanel()
                     .Spacing(2)
@@ -2384,40 +2337,355 @@ public sealed partial class MainPage : Page
                         new TextBlock()
                             .Text("Spelning i appen stöds endast på Windows. Filen är sparad i biblioteket.")
                             .FontSize(12)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                     ),
-                missingPrompt
+                missingPrompt,
+                restState,
+                popOutIndicator
             );
 #endif
 
-        return new Border()
-            .CornerRadius(new CornerRadius(10))
-            .Padding(new Thickness(12, 8, 12, 8))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush"))
+        // ── Custom transport: play/pause + seek slider + time + volume ───────────
+        // Windows-only: the transport drives the MediaPlayerElement, which is
+        // WinUI-only. On non-Windows the stage shows the "not supported" note and
+        // the transport row is collapsed (see the #if WINDOWS guard below).
+        // Streams are seekable (the ffmpeg VOD playlist declares a finite duration),
+        // so the seek slider is always enabled — no disabled state, no caption.
+#if WINDOWS
+        var seekPositionText = new TextBlock()
+            .FontSize(11)
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+            .VerticalAlignment(VerticalAlignment.Center);
+        var seekDurationText = new TextBlock()
+            .FontSize(11)
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+            .VerticalAlignment(VerticalAlignment.Center);
+
+        void UpdateSeekLabels()
+        {
+            var session = dockedPlayer.MediaPlayer?.PlaybackSession;
+            var position = session?.Position.TotalSeconds ?? 0;
+            var duration = session?.NaturalDuration.TotalSeconds ?? 0;
+            seekPositionText.Text = TimeSpan.FromSeconds(position).ToString(@"h\:mm\:ss").TrimStart('0', ':');
+            seekDurationText.Text = duration > 0
+                ? TimeSpan.FromSeconds(duration).ToString(@"h\:mm\:ss").TrimStart('0', ':')
+                : "--:--";
+        }
+#if WINDOWS
+        // Event wiring is Windows-only (the Skia target has no MediaPlayer surface);
+        // the labels/glyph still initialize from the (null-safe) helpers below.
+        if (dockedPlayer.MediaPlayer is { } transportPlayer)
+        {
+            transportPlayer.CurrentStateChanged += (_, _) => UpdateSeekLabels();
+            transportPlayer.PlaybackSession.PositionChanged += (_, _) => UpdateSeekLabels();
+        }
+        UpdateSeekLabels();
+#endif
+
+        var playPauseButton = new Button()
+            .Width(44)
+            .Height(44)
+            .CornerRadius(new CornerRadius(22))
+            .Padding(new Thickness(0))
+            .Background(ThemeResource.Get<Brush>("VpAccentBrush"))
+            .BorderThickness(new Thickness(0))
+            .Command(new RelayCommand(() =>
+            {
+                var player = dockedPlayer.MediaPlayer;
+                if (player is null)
+                {
+                    return;
+                }
+                if (player.CurrentState == Windows.Media.Playback.MediaPlayerState.Playing)
+                {
+                    player.Pause();
+                }
+                else
+                {
+                    player.Play();
+                }
+            }))
+            .Content(
+                new FontIcon()
+                    .Glyph("\uE768")
+                    .FontSize(16)
+                    .Foreground(new SolidColorBrush(Colors.White))
+                    .HorizontalAlignment(HorizontalAlignment.Center)
+                    .VerticalAlignment(VerticalAlignment.Center)
+            );
+        WithTip(playPauseButton, "Spela / pausa");
+
+        // The play/pause glyph tracks the playback state (the icon is the only state
+        // indicator the transport shows).
+        var playPauseGlyph = (FontIcon)playPauseButton.Content;
+        void UpdatePlayPauseGlyph()
+        {
+            var state = dockedPlayer.MediaPlayer?.CurrentState;
+            playPauseGlyph.Glyph = state == Windows.Media.Playback.MediaPlayerState.Playing ? "\uE769" : "\uE768";
+        }
+#if WINDOWS
+        if (dockedPlayer.MediaPlayer is { } glyphPlayer)
+        {
+            glyphPlayer.CurrentStateChanged += (_, _) => UpdatePlayPauseGlyph();
+        }
+#endif
+        UpdatePlayPauseGlyph();
+
+        var seekSlider = new Slider()
+            .MinWidth(120)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Header("Sök i videon")
+            .SmallChange(5)
+            .LargeChange(30);
+        // Dragging the thumb seeks on release (the slider is not bound two-way to the
+        // position — a live binding would fight the playback clock every tick).
+        bool sliderDragged = false;
+        seekSlider.PointerPressed += (_, _) => sliderDragged = true;
+        seekSlider.PointerReleased += (_, _) =>
+        {
+            sliderDragged = false;
+            var session = dockedPlayer.MediaPlayer?.PlaybackSession;
+            if (session is not null && session.NaturalDuration.TotalSeconds > 0)
+            {
+                session.Position = TimeSpan.FromSeconds(Math.Clamp(seekSlider.Value, 0, session.NaturalDuration.TotalSeconds));
+            }
+        };
+        // Keep the thumb in sync with the playback clock while not dragging.
+#if WINDOWS
+        if (dockedPlayer.MediaPlayer is { } clockPlayer)
+        {
+            clockPlayer.PlaybackSession.PositionChanged += (_, _) =>
+            {
+                if (!sliderDragged)
+                {
+                    var session = dockedPlayer.MediaPlayer?.PlaybackSession;
+                    if (session is not null && session.NaturalDuration.TotalSeconds > 0)
+                    {
+                        seekSlider.Value = session.Position.TotalSeconds;
+                        seekSlider.Maximum = session.NaturalDuration.TotalSeconds;
+                    }
+                }
+            };
+        }
+#endif
+
+        var volumeButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .MinWidth(32)
+            .Padding(new Thickness(6, 4, 6, 4))
+            .CornerRadius(new CornerRadius(4))
+            .Command(new RelayCommand(() =>
+            {
+                var player = dockedPlayer.MediaPlayer;
+                if (player is not null)
+                {
+                    player.IsMuted = !player.IsMuted;
+                }
+            }))
+            .Content(new FontIcon().Glyph("\uE767").FontSize(14));
+        WithTip(volumeButton, "Ljud av/på");
+
+        var volumeSlider = new Slider()
+            .Width(80)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Header("Volym")
+            .Minimum(0)
+            .Maximum(1)
+            .StepFrequency(0.05)
+            .Value(x => x.Binding(() => dockedPlayer.MediaPlayer?.Volume ?? 1).TwoWay());
+
+        var transportBar = new Grid()
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = GridLength.Auto }
+            )
+            .ColumnSpacing(8)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                playPauseButton.Grid(column: 0),
+                seekPositionText.Grid(column: 1),
+                seekSlider.Grid(column: 2),
+                seekDurationText.Grid(column: 3),
+                new StackPanel()
+                    .Grid(column: 4)
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(4)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(volumeButton, volumeSlider)
+            );
+#else
+        var transportBar = new Grid(); // No playback on non-Windows targets.
+#endif
+
+        // ── Selected-item action block ───────────────────────────────────────────
+        var selectedBlock = new StackPanel()
+            .Spacing(8)
+            .Visibility(x => x.Binding(() => vm.IsItemSelected).Convert(sel => sel ? Visibility.Visible : Visibility.Collapsed))
+            .Children(
+                new StackPanel()
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(8)
+                    .Children(
+                        new FontIcon().Glyph("\uE762").FontSize(12).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")),
+                        new TextBlock()
+                            .Text(x => x.Binding(() => vm.SelectedItem).Convert(item => item?.Title ?? string.Empty))
+                            .FontSize(12)
+                            .FontWeight(FontWeights.SemiBold)
+                            .TextTrimming(TextTrimming.CharacterEllipsis)
+                    ),
+                new StackPanel()
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(6)
+                    .Children(
+                        new Button()
+                            .MinHeight(32) // target size: compact tier (a11y #54)
+                            .Padding(new Thickness(8, 4, 8, 4))
+                            .CornerRadius(new CornerRadius(6))
+                            .Command(x => x.Binding(() => vm.PlaySelectedCommand))
+                            .Content(
+                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                                    .Children(new FontIcon().Glyph("\uE768").FontSize(12), new TextBlock().Text("Spela").FontSize(12))
+                            ),
+                        // Per-item format override: re-download as the other
+                        // format (MP3/MP4) regardless of the global toggle.
+                        new Button()
+                            .MinHeight(32) // target size: compact tier (a11y #54)
+                            .Padding(new Thickness(8, 4, 8, 4))
+                            .CornerRadius(new CornerRadius(6))
+                            .AutomationProperties(x => x.HelpText("Ladda ner som MP3 (ljud)")) // a11y #51: "MP3" alone is an abbreviation
+                            .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Audio)))
+                            .Content(
+                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                                    .Children(new FontIcon().Glyph("\uE8D6").FontSize(12), new TextBlock().Text("MP3").FontSize(12))
+                            ),
+                        new Button()
+                            .MinHeight(32) // target size: compact tier (a11y #54)
+                            .Padding(new Thickness(8, 4, 8, 4))
+                            .CornerRadius(new CornerRadius(6))
+                            .AutomationProperties(x => x.HelpText("Ladda ner som MP4 (video)")) // a11y #51: "MP4" alone is an abbreviation
+                            .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Video)))
+                            .Content(
+                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                                    .Children(new FontIcon().Glyph("\uE714").FontSize(12), new TextBlock().Text("MP4").FontSize(12))
+                            ),
+                        new Button()
+                            .MinHeight(32) // target size: compact tier (a11y #54)
+                            .Padding(new Thickness(8, 4, 8, 4))
+                            .CornerRadius(new CornerRadius(6))
+                            .Command(x => x.Binding(() => vm.OpenFolderSelectedCommand))
+                            .Content(
+                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                                    .Children(new FontIcon().Glyph("\uED25").FontSize(12), new TextBlock().Text("Öppna mapp").FontSize(12))
+                            ),
+                        // Delete: irreversible when the delete mode removes files
+                        // (the default) — confirm with a dialog that names the
+                        // consequence. Keep-files mode never asks.
+                        WithTip(
+                            new Button()
+                                .MinHeight(32) // target size: compact tier (a11y #54)
+                                .Padding(new Thickness(8, 4, 8, 4))
+                                .CornerRadius(new CornerRadius(6))
+                                .Command(new RelayCommand(async () =>
+                                {
+                                    var item = vm.SelectedItem;
+                                    if (item is null)
+                                    {
+                                        return;
+                                    }
+                                    if (PreferencesService.GetDeleteMode() == DeleteMode.DeleteFiles
+                                        && !await ConfirmDeleteAsync(item.Title))
+                                    {
+                                        return;
+                                    }
+                                    vm.DeleteSelectedCommand.Execute(null);
+                                }))
+                                .Content(
+                                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                                        .Children(new FontIcon().Glyph("\uE74D").FontSize(12), new TextBlock().Text("Ta bort").FontSize(12))
+                                ),
+                            "Ta bort ur biblioteket"),
+                        WithTip(
+                            new Button()
+                                .MinHeight(32) // target size: compact tier (a11y #54)
+                                .MinWidth(32)
+                                .Padding(new Thickness(8, 6, 8, 6))
+                                .CornerRadius(new CornerRadius(6))
+                                .Command(x => x.Binding(() => vm.DeselectCommand))
+                                .Content(new FontIcon().Glyph("\uE711").FontSize(12)),
+                            "Avmarkera")
+                    )
+            );
+
+        // ── Queue mini-card ──────────────────────────────────────────────────────
+        var queueMini = new Border()
+            .CornerRadius(new CornerRadius(8))
+            .Padding(new Thickness(10, 8, 10, 8))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
-            .Visibility(x => x.Binding(() => vm.IsPlayerVisible).Convert(v => v ? Visibility.Visible : Visibility.Collapsed))
+            .Visibility(x => x.Binding(() => vm.IsQueueActive).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
+            .Child(
+                new Grid()
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                        new ColumnDefinition { Width = GridLength.Auto }
+                    )
+                    .ColumnSpacing(8)
+                    .Children(
+                        new ProgressRing().Width(14).Height(14).IsActive(true).Grid(column: 0).VerticalAlignment(VerticalAlignment.Center),
+                        new StackPanel()
+                            .Grid(column: 1)
+                            .Spacing(2)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Children(
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.JobTitle))
+                                    .FontSize(12)
+                                    .FontWeight(FontWeights.SemiBold)
+                                    .TextTrimming(TextTrimming.CharacterEllipsis),
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.QueueCountText))
+                                    .FontSize(11)
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                            ),
+                        new Button()
+                            .Grid(column: 2)
+                            .MinHeight(32) // target size: compact tier (a11y #54)
+                            .Padding(new Thickness(8, 4, 8, 4))
+                            .CornerRadius(new CornerRadius(6))
+                            .Command(x => x.Binding(() => vm.StopDownloadCommand))
+                            .Content(
+                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                                    .Children(new FontIcon().Glyph("\uE711").FontSize(12), new TextBlock().Text("Avbryt").FontSize(12))
+                            )
+                    )
+            );
+
+        return new Border()
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
+            .BorderThickness(new Thickness(1, 0, 0, 0))
+            .Padding(new Thickness(12))
             .Child(
                 new Grid()
                     .RowDefinitions(
-                        new RowDefinition { Height = GridLength.Auto },
-                        new RowDefinition { Height = GridLength.Auto }
+                        new RowDefinition { Height = GridLength.Auto }, // Header
+                        new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Video surface
+                        new RowDefinition { Height = GridLength.Auto }, // Transport
+                        new RowDefinition { Height = GridLength.Auto }, // Selected item
+                        new RowDefinition { Height = GridLength.Auto }  // Queue mini
                     )
-                    .RowSpacing(6)
+                    .RowSpacing(10)
                     .Children(
-                        new Grid()
-                            .Grid(row: 0)
-                            .ColumnDefinitions(
-                                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                                new ColumnDefinition { Width = GridLength.Auto },
-                                new ColumnDefinition { Width = GridLength.Auto }
-                            )
-                            .Children(
-                                titleStack.Grid(column: 0),
-                                kindSwitch.Grid(column: 1),
-                                headerButtons.Grid(column: 2)
-                            ),
-                        playerSurface
+                        header.Grid(row: 0),
+                        playerSurface.Grid(row: 1).MinHeight(180),
+                        transportBar.Grid(row: 2),
+                        selectedBlock.Grid(row: 3),
+                        queueMini.Grid(row: 4)
                     )
             );
     }
@@ -2459,11 +2727,107 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>
-    /// App-wide top bar: logo, mode switcher (Snabbnedladdning/Bibliotek), tool status pill, theme toggle.
+    /// Studio Black nav rail: 72px vertical column with glyph+label items for every
+    /// mode (Bibliotek, Sök, Snabb, Bränn CD, Inställningar). The selected item gets
+    /// an accent tint + a 3px left accent bar. Every item is a real Button (keyboard
+    /// + automation) with an AccessKey and a tooltip.
     /// </summary>
-    private static Grid BuildAppBar(ShellViewModel shell, MainViewModel simpleVm, LibraryViewModel libraryVm)
+    private static Border BuildNavRail(ShellViewModel shell, LibraryViewModel libraryVm)
     {
-        // Bind the shared tool status: ready = green version pill; missing = warning pill (simple-mode VM owns install).
+        Grid RailItem(string glyph, string label, string accessKey, Func<bool> isActive, Action activate)
+        {
+            var icon = new FontIcon().Glyph(glyph).FontSize(20);
+            var text = new TextBlock().Text(label).FontSize(10);
+            var item = new Button()
+                .Width(56)
+                .Height(56)
+                .CornerRadius(new CornerRadius(8))
+                .Padding(new Thickness(0))
+                .AccessKey(accessKey)
+                .Command(new RelayCommand(() => { activate(); return Task.CompletedTask; }))
+                .Content(
+                    new StackPanel()
+                        .Spacing(3)
+                        .HorizontalAlignment(HorizontalAlignment.Center)
+                        .Children(icon.HorizontalAlignment(HorizontalAlignment.Center), text.HorizontalAlignment(HorizontalAlignment.Center))
+                )
+                .Background(x => x.Binding(() => isActive()).Convert(active => active
+                    ? BrushFromResource("VpAccentBgBrush", new SolidColorBrush(ColorHelper.FromArgb(34, 92, 200, 255)))
+                    : new SolidColorBrush(Colors.Transparent)))
+                .BorderThickness(new Thickness(0));
+            WithTip(item, label);
+
+            // The 3px accent bar rides on the left edge of the selected item.
+            var bar = new Border()
+                .Width(3)
+                .Height(28)
+                .CornerRadius(new CornerRadius(2))
+                .HorizontalAlignment(HorizontalAlignment.Left)
+                .VerticalAlignment(VerticalAlignment.Center)
+                .Background(ThemeResource.Get<Brush>("VpAccentBrush"))
+                .Visibility(x => x.Binding(() => isActive()).Convert(active => active ? Visibility.Visible : Visibility.Collapsed));
+
+            return new Grid()
+                .Margin(new Thickness(0, 2, 0, 2))
+                .Children(bar, item);
+        }
+
+        var rail = new StackPanel()
+            .Spacing(6)
+            .HorizontalAlignment(HorizontalAlignment.Center)
+            .Children(
+                RailItem("\uE8B7", "Bibliotek", "b", () => shell.IsLibrary && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Library); }),
+                RailItem("\uE721", "Sök", "s", () => shell.IsLibrary && libraryVm.IsSearchActive, () => { shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.YouTubeSearch; }),
+                RailItem("\uE896", "Snabb", "n", () => shell.IsSimple && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Simple); }),
+                RailItem("\uE713", "Bränn CD", "c", () => shell.IsBurn && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Burn); }),
+                RailItem("\uE7BA", "Inställningar", "i", () => shell.SettingsOpen, () => { shell.ToggleSettingsCommand.Execute(null); })
+            );
+
+        return new Border()
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
+            .BorderThickness(new Thickness(0, 0, 1, 0))
+            .Padding(new Thickness(8, 12, 8, 12))
+            .Child(
+                new Grid()
+                    .RowDefinitions(
+                        new RowDefinition { Height = GridLength.Auto }, // Logo
+                        new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // Nav items
+                    )
+                    .Children(
+                        new Border()
+                            .Grid(row: 0)
+                            .Width(40)
+                            .Height(40)
+                            .CornerRadius(new CornerRadius(10))
+                            .Margin(new Thickness(0, 0, 0, 12))
+                            .HorizontalAlignment(HorizontalAlignment.Center)
+                            .Background(ThemeResource.Get<Brush>("VpAccentBrush"))
+                            .Child(
+                                new FontIcon()
+                                    .Glyph("\uE8D6")
+                                    .FontSize(18)
+                                    .Foreground(new SolidColorBrush(Colors.White))
+                                    .HorizontalAlignment(HorizontalAlignment.Center)
+                                    .VerticalAlignment(VerticalAlignment.Center)
+                            ),
+                        new StackPanel()
+                            .Grid(row: 1)
+                            .VerticalAlignment(VerticalAlignment.Top)
+                            .Children(rail)
+                    )
+            );
+    }
+
+    /// <summary>
+    /// Studio Black title strip: the app title on the left, the global actions on the
+    /// right (tool status pill, queue icon + badge, theme toggle). The queue icon
+    /// mirrors the library VM's queue state; the tool pill mirrors the simple VM's
+    /// tool state.
+    /// </summary>
+    private static Grid BuildTitleStrip(ShellViewModel shell, MainViewModel simpleVm, LibraryViewModel libraryVm)
+    {
+        // Bind the shared tool status: ready = version pill; missing = warning pill.
         simpleVm.PropertyChanged += (s, e) =>
         {
             if (e.PropertyName is nameof(MainViewModel.YtDlpVersion) or nameof(MainViewModel.ToolsReady) or nameof(MainViewModel.InstallStatus))
@@ -2475,7 +2839,7 @@ public sealed partial class MainPage : Page
         };
         shell.ToolStatus = !simpleVm.ToolsReady ? "Hämtar verktyg..." : simpleVm.YtDlpVersion;
 
-        // The queue icon mirrors the library VM's queue state (the app bar binds to ShellViewModel).
+        // The queue icon mirrors the library VM's queue state (the strip binds to ShellViewModel).
         void SyncQueueIcon()
         {
             shell.QueueState = new QueueState(libraryVm.HasQueueEntries && shell.IsLibrary, libraryVm.QueuePanelOpen, libraryVm.ActiveQueueCount);
@@ -2497,129 +2861,41 @@ public sealed partial class MainPage : Page
         };
         SyncQueueIcon();
 
-        // Mode switcher: two-segment pill, active segment highlighted.
-        var modePanel = new StackPanel()
-            .Orientation(Orientation.Horizontal)
-            .Spacing(2)
-            .Background(ThemeResource.Get<Brush>("ControlFillColorSecondaryBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
-            .BorderThickness(new Thickness(1))
-            .CornerRadius(new CornerRadius(8))
-            .Padding(new Thickness(2));
-
-        var simpleBtn = new Button()
-            .MinHeight(32) // target size: compact tier (a11y #54)
-            .Padding(new Thickness(14, 6, 14, 6))
-            .CornerRadius(new CornerRadius(6))
-            .AccessKey("n")
-            .Command(new RelayCommand(() => { shell.SetMode(ShellMode.Simple); return Task.CompletedTask; }))
-            .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
-                    .Children(
-                        new FontIcon().Glyph("\uE896").FontSize(12),
-                        new TextBlock().Text("Snabbnedladdning").FontSize(12).FontWeight(FontWeights.SemiBold)
-                    )
-            )
-            .Background(x => x.Binding(() => shell.IsSimple).Convert(b => b
-                ? BrushFromResource("SubtleFillColorSecondaryBrush", new SolidColorBrush(Colors.Transparent))
-                : new SolidColorBrush(Colors.Transparent)))
-            .BorderThickness(new Thickness(0));
-
-        var libraryBtn = new Button()
-            .MinHeight(32) // target size: compact tier (a11y #54)
-            .Padding(new Thickness(14, 6, 14, 6))
-            .CornerRadius(new CornerRadius(6))
-            .AccessKey("b")
-            .Command(new RelayCommand(() => { shell.SetMode(ShellMode.Library); return Task.CompletedTask; }))
-            .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
-                    .Children(
-                        new FontIcon().Glyph("\uE8B7").FontSize(12),
-                        new TextBlock().Text("Bibliotek").FontSize(12).FontWeight(FontWeights.SemiBold)
-                    )
-            )
-            .Background(x => x.Binding(() => shell.IsLibrary).Convert(b => b
-                ? BrushFromResource("SubtleFillColorSecondaryBrush", new SolidColorBrush(Colors.Transparent))
-                : new SolidColorBrush(Colors.Transparent)))
-            .BorderThickness(new Thickness(0));
-
-        var burnBtn = new Button()
-            .MinHeight(32) // target size: compact tier (a11y #54)
-            .Padding(new Thickness(14, 6, 14, 6))
-            .CornerRadius(new CornerRadius(6))
-            .AccessKey("c")
-            .Command(new RelayCommand(() => { shell.SetMode(ShellMode.Burn); return Task.CompletedTask; }))
-            .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
-                    .Children(
-                        new FontIcon().Glyph("\uE713").FontSize(12),
-                        new TextBlock().Text("Bränn CD").FontSize(12).FontWeight(FontWeights.SemiBold)
-                    )
-            )
-            .Background(x => x.Binding(() => shell.IsBurn).Convert(b => b
-                ? BrushFromResource("SubtleFillColorSecondaryBrush", new SolidColorBrush(Colors.Transparent))
-                : new SolidColorBrush(Colors.Transparent)))
-            .BorderThickness(new Thickness(0));
-
-        modePanel.Children(simpleBtn, libraryBtn, burnBtn);
-
         return new Grid()
             .DataContext(shell)
-            .Padding(new Thickness(20, 12, 20, 12))
-            .Background(ThemeResource.Get<Brush>("LayerFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .Padding(new Thickness(16, 0, 16, 0))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(0, 0, 0, 1))
             .ColumnDefinitions(
-                new ColumnDefinition { Width = GridLength.Auto }, // Logo + title
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto }, // Mode switcher
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, // Title
                 new ColumnDefinition { Width = GridLength.Auto }, // Tool status pill
-                new ColumnDefinition { Width = GridLength.Auto }, // Queue (library mode)
-                new ColumnDefinition { Width = GridLength.Auto }, // Settings (gear)
-                new ColumnDefinition { Width = GridLength.Auto }  // Theme toggle
+                new ColumnDefinition { Width = GridLength.Auto }, // Queue
+                new ColumnDefinition { Width = GridLength.Auto }  // Theme
             )
-            .ColumnSpacing(12)
+            .ColumnSpacing(10)
             .Children(
-                new StackPanel()
+                new TextBlock()
                     .Grid(column: 0)
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(10)
+                    .Text("Video Piper")
+                    .FontSize(16)
+                    .FontWeight(FontWeights.SemiBold)
                     .VerticalAlignment(VerticalAlignment.Center)
-                    .Children(
-                        new Border()
-                            .Width(36)
-                            .Height(36)
-                            .CornerRadius(new CornerRadius(10))
-                            .Background(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush"))
-                            .Child(
-                                new FontIcon()
-                                    .Glyph("\uE8D6")
-                                    .FontSize(17)
-                                    .Foreground(new SolidColorBrush(Colors.White))
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .VerticalAlignment(VerticalAlignment.Center)
-                            ),
-                        new TextBlock()
-                            .Text("Video Piper")
-                            .FontSize(17)
-                            .FontWeight(FontWeights.Bold)
-                            .VerticalAlignment(VerticalAlignment.Center)
-                    ),
-                modePanel.Grid(column: 2).VerticalAlignment(VerticalAlignment.Center),
+                    .TextTrimming(TextTrimming.CharacterEllipsis),
 
-                // Tool status pill: green = ready (version), amber = installing/missing
+                // Tool status pill: green dot = ready (version), amber = installing/missing.
                 new Border()
-                    .Grid(column: 3)
+                    .Grid(column: 1)
                     .VerticalAlignment(VerticalAlignment.Center)
-                    .CornerRadius(new CornerRadius(14))
-                    .Padding(new Thickness(10, 5, 10, 5))
+                    .CornerRadius(new CornerRadius(12))
+                    .Padding(new Thickness(10, 4, 10, 4))
                     .Background(x => x.Binding(() => shell.ToolStatus).Convert(v =>
                         string.IsNullOrEmpty(v) || v.StartsWith("yt-dlp v", StringComparison.OrdinalIgnoreCase)
-                            ? BrushFromResource("ControlFillColorSecondaryBrush", new SolidColorBrush(Colors.Transparent))
+                            ? BrushFromResource("VpSurfaceAltBrush", new SolidColorBrush(Colors.Transparent))
                             : BrushFromResource("VpWarningBgBrush", VpColors.Base("warning").Bg)))
                     .BorderBrush(x => x.Binding(() => shell.ToolStatus).Convert(v =>
                         string.IsNullOrEmpty(v) || v.StartsWith("yt-dlp v", StringComparison.OrdinalIgnoreCase)
-                            ? BrushFromResource("CardStrokeColorDefaultBrush", new SolidColorBrush(Colors.Transparent))
+                            ? BrushFromResource("VpSurfaceStrokeBrush", new SolidColorBrush(Colors.Transparent))
                             : BrushFromResource("VpWarningBorderBrush", VpColors.Base("warning").Border)))
                     .BorderThickness(new Thickness(1))
                     .Visibility(x => x.Binding(() => shell.ToolStatus).Convert(v => string.IsNullOrEmpty(v) ? Visibility.Collapsed : Visibility.Visible))
@@ -2640,29 +2916,26 @@ public sealed partial class MainPage : Page
                                 new TextBlock()
                                     .Text(x => x.Binding(() => shell.ToolStatus))
                                     .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     .VerticalAlignment(VerticalAlignment.Center)
                             )
                     ),
 
-                // Queue icon (library mode) — toggles the Laddningskön panel. Hidden until the
+                // Queue icon (library mode) — toggles the queue drawer. Hidden until the
                 // queue has entries; the badge shows how many jobs are still in flight.
-                // NOTE: the command is assigned DIRECTLY (no x.Binding): the app bar Grid's
-                // DataContext is the ShellViewModel, and markup bindings resolve their path
-                // against it — a binding to the LibraryViewModel command silently produced a
-                // null Command (the button looked enabled but did nothing). The command object
-                // is stable (built once in the VM constructor), so a direct reference is safe
-                // — the same pattern the mode-switcher buttons use.
+                // NOTE: the command is assigned DIRECTLY (no x.Binding): the strip's
+                // DataContext is the ShellViewModel, and a binding to the LibraryViewModel
+                // command would silently resolve to null (cross-VM markup binding gotcha).
                 WithTip(
                     new Button()
-                        .Grid(column: 4)
+                        .Grid(column: 2)
                         .VerticalAlignment(VerticalAlignment.Center)
                         .AccessKey("q")
                         .Padding(new Thickness(10, 8, 10, 8))
                         .CornerRadius(new CornerRadius(8))
                         .Command(libraryVm.ToggleQueuePanelCommand)
                         .Background(x => x.Binding(() => shell.QueueState).Convert(s => s.Open
-                            ? BrushFromResource("SubtleFillColorSecondaryBrush", new SolidColorBrush(Colors.Transparent))
+                            ? BrushFromResource("VpAccentBgBrush", new SolidColorBrush(Colors.Transparent))
                             : new SolidColorBrush(Colors.Transparent)))
                         .Visibility(x => x.Binding(() => shell.QueueState).Convert(s => s.Visible ? Visibility.Visible : Visibility.Collapsed))
                         .Content(
@@ -2679,7 +2952,7 @@ public sealed partial class MainPage : Page
                                     .HorizontalAlignment(HorizontalAlignment.Left)
                                     .VerticalAlignment(VerticalAlignment.Top)
                                     .Margin(new Thickness(0, 0, 0, 0))
-                                    .Background(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush"))
+                                    .Background(ThemeResource.Get<Brush>("VpAccentBrush"))
                                     .Visibility(x => x.Binding(() => shell.QueueState).Convert(s => s.Count > 0 ? Visibility.Visible : Visibility.Collapsed))
                                     .Child(
                                         new TextBlock()
@@ -2693,30 +2966,10 @@ public sealed partial class MainPage : Page
                         ),
                     "Laddningskön"),
 
-                // Settings (gear) button — opens the Inställningar page.
+                // Theme toggle — icon-only, so it carries a tooltip (moon = dark, sun = light).
                 WithTip(
                     new Button()
-                        .Grid(column: 5)
-                        .VerticalAlignment(VerticalAlignment.Center)
-                        .AccessKey("i")
-                        .Padding(new Thickness(10, 8, 10, 8))
-                        .CornerRadius(new CornerRadius(8))
-                        .Command(x => x.Binding(() => shell.ToggleSettingsCommand))
-                        .Background(x => x.Binding(() => shell.SettingsOpen).Convert(open => open
-                            ? BrushFromResource("SubtleFillColorSecondaryBrush", new SolidColorBrush(Colors.Transparent))
-                            : new SolidColorBrush(Colors.Transparent)))
-                        .Content(
-                            new FontIcon()
-                                .Glyph("\uE713")
-                                .FontSize(15)
-                        ),
-                    "Inställningar"),
-
-                // Theme toggle — icon-only, so it carries a tooltip and uses the same
-                // FontIcon language as the rest of the app (moon = dark, sun = light).
-                WithTip(
-                    new Button()
-                        .Grid(column: 6)
+                        .Grid(column: 3)
                         .VerticalAlignment(VerticalAlignment.Center)
                         .AccessKey("t")
                         .Padding(new Thickness(10, 8, 10, 8))
@@ -2749,13 +3002,13 @@ public sealed partial class MainPage : Page
                     .Children(
                         new TextBlock()
                             .Text("Inställningar")
-                            .FontSize(17)
+                            .FontSize(20)
                             .FontWeight(FontWeights.SemiBold),
                         new TextBlock()
                             .Text("Appen använder egna binärfiler för yt-dlp och ffmpeg – systemets används aldrig. Uppdateringar kontrolleras automatiskt en gång per dag i bakgrunden, eller manuellt via knapparna nedan.")
                             .FontSize(12)
                             .TextWrapping(TextWrapping.Wrap)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                     ),
                 new Button()
                     .Grid(column: 1)
@@ -2815,18 +3068,18 @@ public sealed partial class MainPage : Page
             .TextWrapping(TextWrapping.Wrap)
             .Foreground(x => x.Binding(() => vm.AppCheckStatus).Convert(s =>
                 string.IsNullOrEmpty(s)
-                    ? BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))
+                    ? BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray))
                     : s.Contains("misslyckades")
                         ? BrushFromResource("VpErrorBrush", VpColors.Base("error").Solid)
-                        : BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))))
+                        : BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray))))
             .Visibility(x => x.Binding(() => vm.AppCheckStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
 
         return new Border()
             .DataContext(vm)
             .CornerRadius(new CornerRadius(10))
             .Padding(new Thickness(12, 10, 12, 10))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
             .Child(
                 new Grid()
@@ -2842,14 +3095,14 @@ public sealed partial class MainPage : Page
                             .Width(36)
                             .Height(36)
                             .CornerRadius(new CornerRadius(8))
-                            .Background(ThemeResource.Get<Brush>("LayerFillColorDefaultBrush"))
-                            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+                            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+                            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
                             .BorderThickness(new Thickness(1))
                             .Child(
                                 new FontIcon()
                                     .Glyph("\uE777")
                                     .FontSize(15)
-                                    .Foreground(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .VerticalAlignment(VerticalAlignment.Center)
                             ),
@@ -2865,7 +3118,7 @@ public sealed partial class MainPage : Page
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.AppInstalledText))
                                     .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     .Visibility(x => x.Binding(() => vm.AppInstalledText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible)),
                                 statusText
                             ),
@@ -2929,12 +3182,12 @@ public sealed partial class MainPage : Page
             .TextWrapping(TextWrapping.Wrap)
             .Foreground(x => x.Binding(() => tool.StatusText).Convert(s =>
                 string.IsNullOrEmpty(s)
-                    ? BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))
+                    ? BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray))
                     : s.Contains("misslyckades")
                         ? BrushFromResource("VpErrorBrush", VpColors.Base("error").Solid)
                         : s.StartsWith("Ny version tillgänglig", StringComparison.Ordinal)
                             ? BrushFromResource("VpWarningBrush", VpColors.Base("warning").Solid)
-                            : BrushFromResource("TextFillColorSecondaryBrush", new SolidColorBrush(Colors.Gray))))
+                            : BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray))))
             .Visibility(x => x.Binding(() => tool.StatusText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
         AutomationProperties.SetLiveSetting(statusText, AutomationLiveSetting.Assertive);
 
@@ -2942,8 +3195,8 @@ public sealed partial class MainPage : Page
             .DataContext(tool)
             .CornerRadius(new CornerRadius(10))
             .Padding(new Thickness(12, 10, 12, 10))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
             .Child(
                 new Grid()
@@ -2959,14 +3212,14 @@ public sealed partial class MainPage : Page
                             .Width(36)
                             .Height(36)
                             .CornerRadius(new CornerRadius(8))
-                            .Background(ThemeResource.Get<Brush>("LayerFillColorDefaultBrush"))
-                            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+                            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+                            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
                             .BorderThickness(new Thickness(1))
                             .Child(
                                 new FontIcon()
                                     .Glyph(tool.Glyph)
                                     .FontSize(15)
-                                    .Foreground(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .VerticalAlignment(VerticalAlignment.Center)
                             ),
@@ -2982,7 +3235,7 @@ public sealed partial class MainPage : Page
                                 new TextBlock()
                                     .Text(x => x.Binding(() => tool.InstalledText))
                                     .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")),
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
                                 // State-colored status line: errors red, an available update
                                 // amber, everything else neutral secondary. Assertive live
                                 // region (#55): a failed check or an available update should
@@ -3079,8 +3332,8 @@ public sealed partial class MainPage : Page
             .DataContext(vm)
             .CornerRadius(new CornerRadius(10))
             .Padding(new Thickness(12, 10, 12, 10))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
             .Child(
                 new StackPanel()
@@ -3098,14 +3351,14 @@ public sealed partial class MainPage : Page
                                     .Width(36)
                                     .Height(36)
                                     .CornerRadius(new CornerRadius(8))
-                                    .Background(ThemeResource.Get<Brush>("LayerFillColorDefaultBrush"))
-                                    .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+                                    .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+                                    .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
                                     .BorderThickness(new Thickness(1))
                                     .Child(
                                         new FontIcon()
                                             .Glyph("\uE8B7")
                                             .FontSize(15)
-                                            .Foreground(ThemeResource.Get<Brush>("AccentFillColorDefaultBrush"))
+                                            .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
                                             .HorizontalAlignment(HorizontalAlignment.Center)
                                             .VerticalAlignment(VerticalAlignment.Center)
                                     ),
@@ -3117,7 +3370,7 @@ public sealed partial class MainPage : Page
                                         new TextBlock().Text("Video-kvalitet och bildfrekvens för nya nedladdningar, samt vad som händer med filer när du tar bort en post.")
                                             .FontSize(12)
                                             .TextWrapping(TextWrapping.Wrap)
-                                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     )
                             ),
                         BuildSettingRow("Filer vid borttagning", deleteToggle),
@@ -3134,7 +3387,7 @@ public sealed partial class MainPage : Page
         var installStatusText = new TextBlock()
             .Text(x => x.Binding(() => vm.InstallStatus))
             .FontSize(12)
-            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
             .Visibility(x => x.Binding(() => vm.InstallStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
 
         // Polite live region (#55): the visible status embeds (N%), which changes per
@@ -3149,7 +3402,7 @@ public sealed partial class MainPage : Page
         return new Border()
             .CornerRadius(new CornerRadius(12))
             .Padding(new Thickness(16))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
             .BorderBrush(ThemeResource.Get<Brush>("VpWarningBorderBrush"))
             .BorderThickness(new Thickness(1))
             .Visibility(x => x.Binding(() => vm.ToolsReady).Convert(ready => ready ? Visibility.Collapsed : Visibility.Visible))
@@ -3175,7 +3428,7 @@ public sealed partial class MainPage : Page
                             .Text("Vid nedladdning krävs yt-dlp och ffmpeg. Du kan hämta dem direkt här – de sparas lokalt i appen.")
                             .FontSize(13)
                             .TextWrapping(TextWrapping.Wrap)
-                            .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")),
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
                         new StackPanel()
                             .Orientation(Orientation.Horizontal)
                             .Spacing(8)
@@ -3332,7 +3585,7 @@ public sealed partial class MainPage : Page
                 new TextBlock()
                     .Text("Format")
                     .FontSize(12)
-                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush")),
+                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
                 new ToggleSwitch()
                     .IsOn(x => x.Binding(() => vm.IsAudioSelected).TwoWay())
                     .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
@@ -3362,8 +3615,8 @@ public sealed partial class MainPage : Page
         return new Border()
             .CornerRadius(new CornerRadius(12))
             .Padding(new Thickness(16))
-            .Background(ThemeResource.Get<Brush>("CardBackgroundFillColorDefaultBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("CardStrokeColorDefaultBrush"))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
             .Visibility(x => x.Binding(() => vm.ShowProgress).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
             .Child(
@@ -3382,7 +3635,7 @@ public sealed partial class MainPage : Page
                                     .Grid(column: 1)
                                     .Text(x => x.Binding(() => vm.ProgressSpeed))
                                     .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     .Visibility(x => x.Binding(() => vm.ProgressSpeed).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
                             ),
                         new ProgressBar()
@@ -3402,7 +3655,7 @@ public sealed partial class MainPage : Page
                                     .Text(x => x.Binding(() => vm.ProgressMessage))
                                     .FontSize(12)
                                     .TextTrimming(TextTrimming.CharacterEllipsis)
-                                    .Foreground(ThemeResource.Get<Brush>("TextFillColorSecondaryBrush"))
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     .VerticalAlignment(VerticalAlignment.Center)
                                     .Visibility(x => x.Binding(() => vm.ProgressMessage).Convert(m => string.IsNullOrEmpty(m) ? Visibility.Collapsed : Visibility.Visible)),
                                 new Button()
