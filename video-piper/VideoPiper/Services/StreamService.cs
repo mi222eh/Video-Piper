@@ -81,6 +81,70 @@ public sealed class StreamService : IStreamService
         }
     }
 
+    /// <summary>Builds the ffmpeg argument list for the session (single source of truth
+    /// for the HLS playlist the player consumes; exposed for tests).</summary>
+    public static IReadOnlyList<string> BuildFfmpegArgs(
+        string directory,
+        IReadOnlyList<string> urls,
+        MediaKind kind,
+        bool transcode)
+    {
+        var args = new List<string>();
+        void Add(params string[] values) => args.AddRange(values);
+
+        Add("-y", "-hide_banner", "-loglevel", "error",
+            "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+            "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            "-referer", "https://www.youtube.com/");
+
+        if (kind == MediaKind.Video)
+        {
+            Add("-i", urls[0]);
+            if (urls.Count > 1)
+            {
+                Add("-i", urls[1]);
+            }
+
+            Add("-map", "0:v:0");
+            if (urls.Count > 1)
+            {
+                Add("-map", "1:a:0?");
+            }
+            else
+            {
+                Add("-map", "0:a:0?");
+            }
+
+            if (transcode)
+            {
+                Add("-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k");
+            }
+            else
+            {
+                Add("-c:v", "copy", "-c:a", "aac", "-b:a", "192k");
+            }
+        }
+        else
+        {
+            Add("-i", urls[0], "-vn", "-c:a", "aac", "-b:a", "192k");
+        }
+
+        // Seekable VOD playlist (bug 1): the stream is a downloaded YouTube video, so the
+        // HLS playlist must declare a finite duration. An "event" playlist with no total
+        // duration is treated as a live stream by the Windows media pipeline — the
+        // transport seek bar stays inert. "-hls_flags temp_file" keeps the playlist atomic
+        // while ffmpeg keeps writing it.
+        Add("-f", "hls",
+            "-hls_time", "2",
+            "-hls_list_size", "0",
+            "-hls_playlist_type", "VOD",
+            "-hls_flags", "temp_file",
+            "-hls_segment_filename", Path.Combine(directory, "seg%05d.ts"),
+            Path.Combine(directory, "playlist.m3u8"));
+
+        return args;
+    }
+
     private sealed class Session : IAsyncDisposable
     {
         private readonly string _directory;
@@ -287,57 +351,10 @@ public sealed class StreamService : IStreamService
                 CreateNoWindow = true,
             };
 
-            void Add(params string[] args)
+            foreach (var arg in BuildFfmpegArgs(directory, urls, kind, transcode))
             {
-                foreach (var arg in args)
-                {
-                    psi.ArgumentList.Add(arg);
-                }
+                psi.ArgumentList.Add(arg);
             }
-
-            Add("-y", "-hide_banner", "-loglevel", "error",
-                "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
-                "-user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
-                "-referer", "https://www.youtube.com/");
-
-            if (kind == MediaKind.Video)
-            {
-                Add("-i", urls[0]);
-                if (urls.Count > 1)
-                {
-                    Add("-i", urls[1]);
-                }
-
-                Add("-map", "0:v:0");
-                if (urls.Count > 1)
-                {
-                    Add("-map", "1:a:0?");
-                }
-                else
-                {
-                    Add("-map", "0:a:0?");
-                }
-
-                if (transcode)
-                {
-                    Add("-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-c:a", "aac", "-b:a", "192k");
-                }
-                else
-                {
-                    Add("-c:v", "copy", "-c:a", "aac", "-b:a", "192k");
-                }
-            }
-            else
-            {
-                Add("-i", urls[0], "-vn", "-c:a", "aac", "-b:a", "192k");
-            }
-
-            Add("-f", "hls",
-                "-hls_time", "2",
-                "-hls_list_size", "0",
-                "-hls_playlist_type", "event",
-                "-hls_segment_filename", Path.Combine(directory, "seg%05d.ts"),
-                Path.Combine(directory, "playlist.m3u8"));
 
             var process = Process.Start(psi) ?? throw new InvalidOperationException("Kunde inte starta ffmpeg.");
             // Do not dispose this registration: it must live as long as the process, and the

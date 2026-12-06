@@ -943,8 +943,8 @@ public sealed partial class MainPage : Page
         return new Grid()
             .Padding(new Thickness(16, 16, 16, 16))
             .RowDefinitions(
-                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Main content (hero)
-                new RowDefinition { Height = GridLength.Auto }                       // Band: player + queue
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 260 }, // Main content (hero)
+                new RowDefinition { Height = GridLength.Auto, MinHeight = 340 }                        // Band: player + queue
             )
             .RowSpacing(12)
             .Children(
@@ -2212,7 +2212,7 @@ public sealed partial class MainPage : Page
 #if WINDOWS
         var dockedPlayer = new MediaPlayerElement()
             .Grid(row: 1)
-            .Height(280)
+            .Height(360)
             .Visibility(x => x.Binding(() => vm.IsDockedPlayerVisible).Convert(v => v ? Visibility.Visible : Visibility.Collapsed))
             .AutoPlay(false)
             .AreTransportControlsEnabled(true)
@@ -2256,11 +2256,11 @@ public sealed partial class MainPage : Page
         };
         vm.PlaybackRequested += () => App.PostToUiThread(TryPlay);
 
-        // Collapsing the element for the pop-out only hides it — its MediaPlayer keeps
-        // playing, which would double up with the pop-out window's own player. Suspend
-        // the docked player while the pop-out is open, and resume it only if it was
-        // playing when the pop-out opened, so position and controls persist.
-        bool wasPlayingBeforePopOut = false;
+        // The pop-out window owns its own MediaPlayer and pauses the docked player while
+        // it is open (bug 3). Closing the pop-out must NOT resume the docked player: the
+        // pop-out's audio is stopped by the window's own Closed handler, and the user
+        // expects "closing stops playback", not "closing hands playback back". The docked
+        // player stays paused; the user can press Play to resume.
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName != nameof(LibraryViewModel.PlayerIsPopOut) || dockedPlayer.MediaPlayer is not { } player)
@@ -2269,14 +2269,12 @@ public sealed partial class MainPage : Page
             }
             if (vm.PlayerIsPopOut)
             {
-                wasPlayingBeforePopOut = player.PlaybackSession?.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing;
+                // Pop-out opened: suspend the docked player so it does not double up with
+                // the pop-out window's own player.
                 player.Pause();
             }
-            else if (wasPlayingBeforePopOut && vm.PlayerSourceUri is not null && player.Source is not null)
-            {
-                player.Play();
-                wasPlayingBeforePopOut = false;
-            }
+            // else: pop-out closed — do nothing. The docked player stays paused; the
+            // pop-out window's Closed handler already stopped its own player.
         };
 #endif
 

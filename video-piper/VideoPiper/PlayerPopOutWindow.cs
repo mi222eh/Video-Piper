@@ -16,6 +16,7 @@ namespace VideoPiper;
 /// </summary>
 public sealed class PlayerPopOutWindow : Window
 {
+    private readonly MediaPlayerElement _media;
     private Button _fsButton;
     private bool _isFullScreen;
 
@@ -35,6 +36,7 @@ public sealed class PlayerPopOutWindow : Window
                 ? null
                 : Windows.Media.Core.MediaSource.CreateFromUri(new Uri(sourceUri))
         };
+        _media = media;
 
         _fsButton = new Button
         {
@@ -84,7 +86,23 @@ public sealed class PlayerPopOutWindow : Window
             Children = { header, media }
         };
 
-        Closed += (_, _) => ClosedChanged?.Invoke(this, EventArgs.Empty);
+        // Stopping the media player when the window closes (bug 3): closing the window
+        // must stop the pop-out's audio immediately. MediaPlayerElement alone may keep
+        // playing after Close() (the element is not disposed with the window), so stop
+        // the player explicitly on Closed.
+        Closed += (_, _) =>
+        {
+            try
+            {
+                _media.MediaPlayer?.Pause();
+                _media.MediaPlayer?.Source = null;
+            }
+            catch
+            {
+                // The player may already be stopped; closing must not throw.
+            }
+            ClosedChanged?.Invoke(this, EventArgs.Empty);
+        };
     }
 
     /// <summary>Icon-only buttons in this window carry tooltips and an automation name.</summary>
