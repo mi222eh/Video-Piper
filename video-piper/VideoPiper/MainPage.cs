@@ -695,11 +695,13 @@ public sealed partial class MainPage : Page
                     .VerticalAlignment(VerticalAlignment.Center)
                     .Children(
                         new TextBlock()
+                            .Grid(column: 0)
                             .Text("Skivan")
                             .FontSize(13)
                             .FontWeight(FontWeights.SemiBold)
                             .VerticalAlignment(VerticalAlignment.Center),
                         new TextBox()
+                            .Grid(column: 1)
                             .Text(x => x.Binding(() => vm.DiscName).TwoWay().UpdateSourceTrigger(UpdateSourceTrigger.PropertyChanged))
                             .PlaceholderText("MIN CD")
                             .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
@@ -1055,6 +1057,8 @@ public sealed partial class MainPage : Page
         var searchList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.SearchResults))
             .IsItemClickEnabled(true)
+            // Single (not None): ItemClick only fires in a selection mode (E2E D2).
+            .SelectionMode(ListViewSelectionMode.Single)
             .Visibility(x => x.Binding(() => vm.ShowSearchList).Convert(h => h ? Visibility.Visible : Visibility.Collapsed));
         searchList.ItemTemplate = Application.Current.Resources["SearchResultTemplate"] as DataTemplate;
         searchList.ItemClick += (_, e) =>
@@ -1371,44 +1375,70 @@ public sealed partial class MainPage : Page
 
             if (countFunc is not null)
             {
-                chip.Content = new Grid().Children(
-                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
-                        .VerticalAlignment(VerticalAlignment.Center)
-                        .Children(
-                            new FontIcon().Glyph(glyph).FontSize(13).VerticalAlignment(VerticalAlignment.Center),
-                            new TextBlock().Text(label).FontSize(12).FontWeight(FontWeights.SemiBold).VerticalAlignment(VerticalAlignment.Center)
-                        ),
-                    new Border()
-                        .HorizontalAlignment(HorizontalAlignment.Right)
-                        .VerticalAlignment(VerticalAlignment.Top)
-                        .Padding(new Thickness(5, 1, 5, 1))
-                        .MinWidth(16)
-                        .CornerRadius(new CornerRadius(6))
-                        .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
-                        .Child(
-                            new TextBlock()
-                                .Text(x => x.Binding(() => vm.SidebarCountsVersion).Convert(_ => countFunc()))
-                                .FontSize(11)
-                                .FontWeight(FontWeights.SemiBold)
-                                .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                                .HorizontalAlignment(HorizontalAlignment.Center)
-                        )
-                );
+                chip.Content = new Grid()
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = GridLength.Auto }
+                    )
+                    .ColumnSpacing(6)
+                    .Children(
+                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Grid(column: 0)
+                            .Children(
+                                new FontIcon().Glyph(glyph).FontSize(13).VerticalAlignment(VerticalAlignment.Center),
+                                new TextBlock().Text(label).FontSize(12).FontWeight(FontWeights.SemiBold).VerticalAlignment(VerticalAlignment.Center)
+                            ),
+                        new Border()
+                            .Grid(column: 1)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Padding(new Thickness(5, 1, 5, 1))
+                            .MinWidth(16)
+                            .CornerRadius(new CornerRadius(6))
+                            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+                            .Child(
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.SidebarCountsVersion).Convert(_ => countFunc()))
+                                    .FontSize(11)
+                                    .FontWeight(FontWeights.SemiBold)
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                                    .HorizontalAlignment(HorizontalAlignment.Center)
+                            )
+                    );
             }
 
             return chip;
         }
 
-        var chips = new StackPanel()
-            .Orientation(Orientation.Horizontal)
-            .Spacing(6)
+        // ScrollViewer (not a bare StackPanel): at narrow window widths the four chips +
+        // counts overflow the header and clip mid-word ("Alla fi", "Misslyckac") — E2E D3.
+        // The ScrollViewer's horizontal ScrollMode is enabled so the row scrolls when it
+        // does not fit; the scrollbar itself stays hidden (Auto) and only appears while
+        // scrolling. WrapGrid was tried first but crashes WinUI 3 at startup
+        // (0xc000027b in Microsoft.UI.Xaml.dll), so it is deliberately not used.
+        var chipsScroll = new ScrollViewer()
+            .HorizontalScrollBarVisibility(ScrollBarVisibility.Hidden)
+            .VerticalScrollBarVisibility(ScrollBarVisibility.Disabled)
+            .HorizontalScrollMode(ScrollMode.Auto)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Children(
-                SectionChip("\uE8B7", "Alla filer", LibrarySidebarSection.AllMedia, () => vm.TotalCount.ToString()),
-                SectionChip("\uE8D6", "Ljudfiler", LibrarySidebarSection.AudioOnly, () => vm.AudioCount.ToString()),
-                SectionChip("\uE714", "Videofiler", LibrarySidebarSection.VideoOnly, () => vm.VideoCount.ToString()),
-                SectionChip("\uE783", "Misslyckades", LibrarySidebarSection.FailedOnly, () => vm.FailedCount.ToString())
+            .Content(
+                new StackPanel()
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(6)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        SectionChip("\uE8B7", "Alla filer", LibrarySidebarSection.AllMedia, () => vm.TotalCount.ToString()),
+                        SectionChip("\uE8D6", "Ljudfiler", LibrarySidebarSection.AudioOnly, () => vm.AudioCount.ToString()),
+                        SectionChip("\uE714", "Videofiler", LibrarySidebarSection.VideoOnly, () => vm.VideoCount.ToString()),
+                        SectionChip("\uE783", "Misslyckades", LibrarySidebarSection.FailedOnly, () => vm.FailedCount.ToString())
+                    )
             );
+
+        // A Star-column Grid gives the ScrollViewer a bounded width, so it scrolls
+        // instead of being measured at the chips' full desired width (which clipped).
+        var chips = new Grid()
+            .ColumnDefinitions(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) })
+            .Children(chipsScroll.Grid(column: 0));
 
         // Library folder chip: the old sidebar's folder box, demoted to the header.
         var folderChip = new Border()
@@ -1527,7 +1557,10 @@ public sealed partial class MainPage : Page
         var libraryList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.FilteredItems))
             .SelectedItem(x => x.Binding(() => vm.SelectedItem).TwoWay())
-            .IsItemClickEnabled(true);
+            .IsItemClickEnabled(true)
+            // Single (not None): with the default None mode WinUI never raises
+            // ItemClick, so clicking a row never loaded it into the player (E2E D2).
+            .SelectionMode(ListViewSelectionMode.Single);
         libraryList.ItemTemplate = Application.Current.Resources["LibraryItemTemplate"] as DataTemplate;
         libraryList.ItemClick += (_, e) =>
         {
@@ -1821,6 +1854,8 @@ public sealed partial class MainPage : Page
         var queueList = new ListView()
             .Padding(new Thickness(4, 4, 4, 4))
             .IsItemClickEnabled(true)
+            // Single (not None): ItemClick only fires in a selection mode (E2E D2).
+            .SelectionMode(ListViewSelectionMode.Single)
             .ItemsSource(x => x.Binding(() => vm.QueueEntries))
             .SelectedItem(x => x.Binding(() => vm.SelectedQueueEntry).TwoWay());
         queueList.ItemTemplate = Application.Current.Resources["QueueEntryTemplate"] as DataTemplate;
@@ -2144,7 +2179,9 @@ public sealed partial class MainPage : Page
         var dockedPlayer = new MediaPlayerElement()
             .Stretch(Stretch.Uniform)
             .Background(new SolidColorBrush(Colors.Black))
-            .Visibility(x => x.Binding(() => vm.IsDockedPlayerVisible).Convert(v => v ? Visibility.Visible : Visibility.Collapsed))
+            // Visibility driven by SyncStageVisibility (code) — the markup binding never
+            // re-evaluated (E2E defect: player surface stayed visible under overlays).
+            .Visibility(Visibility.Collapsed)
             .AutoPlay(false)
             .AreTransportControlsEnabled(false)
             .Source(x => x.Binding(() => vm.PlayerSourceUri).Convert(uri =>
@@ -2244,7 +2281,10 @@ public sealed partial class MainPage : Page
             .Spacing(10)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.ShowMissingPrompt).Convert(m => m ? Visibility.Visible : Visibility.Collapsed))
+            // Visibility is driven by SyncStageVisibility (code), not a markup binding: the
+            // C#-Markup Visibility binding never re-evaluated for these computed VM props,
+            // so every overlay rendered on top of each other (E2E defect).
+            .Visibility(Visibility.Collapsed)
             .Children(
                 new FontIcon().Glyph("\uE895").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Filen saknas på disk").FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
@@ -2261,7 +2301,7 @@ public sealed partial class MainPage : Page
             .Spacing(8)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.PlayerIsStreamLoading).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
+            .Visibility(Visibility.Collapsed)
             .Children(
                 new ProgressRing().Width(34).Height(34).IsActive(true).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")),
                 new TextBlock()
@@ -2283,7 +2323,7 @@ public sealed partial class MainPage : Page
             .MaxWidth(460)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.PlayerStreamError).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
+            .Visibility(Visibility.Collapsed)
             .Children(
                 // Assertive live region (#55): a stream failure is a failure surface.
                 streamErrorText,
@@ -2301,7 +2341,7 @@ public sealed partial class MainPage : Page
             .Spacing(10)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.IsPlayerVisible).Convert(v => v ? Visibility.Collapsed : Visibility.Visible))
+            .Visibility(Visibility.Visible)
             .Children(
                 new FontIcon().Glyph("\uE714").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Inget spelas nu").FontSize(14).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
@@ -2316,7 +2356,7 @@ public sealed partial class MainPage : Page
             .Spacing(8)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.PlayerIsPopOut).Convert(p => p ? Visibility.Visible : Visibility.Collapsed))
+            .Visibility(Visibility.Collapsed)
             .Children(
                 new FontIcon().Glyph("\uE835").FontSize(32).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Spelas i eget fönster").FontSize(13).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
@@ -2523,7 +2563,7 @@ public sealed partial class MainPage : Page
         // ── Selected-item action block ───────────────────────────────────────────
         var selectedBlock = new StackPanel()
             .Spacing(8)
-            .Visibility(x => x.Binding(() => vm.IsItemSelected).Convert(sel => sel ? Visibility.Visible : Visibility.Collapsed))
+            .Visibility(Visibility.Collapsed)
             .Children(
                 new StackPanel()
                     .Orientation(Orientation.Horizontal)
@@ -2626,7 +2666,7 @@ public sealed partial class MainPage : Page
             .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
             .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
-            .Visibility(x => x.Binding(() => vm.IsQueueActive).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
+            .Visibility(Visibility.Collapsed)
             .Child(
                 new Grid()
                     .ColumnDefinitions(
@@ -2688,6 +2728,47 @@ public sealed partial class MainPage : Page
                         queueMini.Grid(row: 4)
                     )
             );
+
+        // Code-driven visibility sync for the player stage overlays and the selected-item /
+        // queue-mini blocks. The C#-Markup `.Visibility(x => x.Binding(...))` bindings on
+        // these elements never re-evaluated when the computed VM properties changed
+        // (IsPlayerVisible, ShowMissingPrompt, PlayerIsPopOut, IsDockedPlayerVisible,
+        // IsItemSelected, IsQueueActive) — at runtime every overlay stacked on top of the
+        // others and the rest state never hid. Syncing from PropertyChanged is the
+        // deterministic fix and matches how SyncQueueDrawer/SyncPlayerStage already work.
+        // The VM raises every one of these properties (verified in LibraryViewModel*.cs).
+        void SyncStageVisibility()
+        {
+            missingPrompt.Visibility = vm.ShowMissingPrompt ? Visibility.Visible : Visibility.Collapsed;
+            loadingOverlay.Visibility = vm.PlayerIsStreamLoading ? Visibility.Visible : Visibility.Collapsed;
+            streamError.Visibility = string.IsNullOrEmpty(vm.PlayerStreamError) ? Visibility.Collapsed : Visibility.Visible;
+            popOutIndicator.Visibility = vm.PlayerIsPopOut ? Visibility.Visible : Visibility.Collapsed;
+            restState.Visibility = vm.IsPlayerVisible ? Visibility.Collapsed : Visibility.Visible;
+            dockedPlayer.Visibility = vm.IsDockedPlayerVisible ? Visibility.Visible : Visibility.Collapsed;
+            selectedBlock.Visibility = vm.IsItemSelected ? Visibility.Visible : Visibility.Collapsed;
+            queueMini.Visibility = vm.IsQueueActive ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        vm.PropertyChanged += (_, e) =>
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(LibraryViewModel.PlayerTitle):
+                case nameof(LibraryViewModel.PlayerSubtitle):
+                case nameof(LibraryViewModel.PlayerSourceUri):
+                case nameof(LibraryViewModel.PlayerStreamError):
+                case nameof(LibraryViewModel.PlayerStreamStatus):
+                case nameof(LibraryViewModel.PlayerIsStreamLoading):
+                case nameof(LibraryViewModel.PlayerIsPopOut):
+                case nameof(LibraryViewModel.IsItemSelected):
+                case nameof(LibraryViewModel.SelectedFileMissing):
+                case nameof(LibraryViewModel.IsBusy):
+                case nameof(LibraryViewModel.QueueCount):
+                    SyncStageVisibility();
+                    break;
+            }
+        };
+        SyncStageVisibility();
     }
 
     private static Button BuildPlayerKindButton(LibraryViewModel vm, MediaKind kind)
@@ -2776,7 +2857,7 @@ public sealed partial class MainPage : Page
             .Spacing(6)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .Children(
-                RailItem("\uE8B7", "Bibliotek", "b", () => shell.IsLibrary && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Library); }),
+                RailItem("\uE8B7", "Bibliotek", "b", () => shell.IsLibrary && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.AllMedia; }),
                 RailItem("\uE721", "Sök", "s", () => shell.IsLibrary && libraryVm.IsSearchActive, () => { shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.YouTubeSearch; }),
                 RailItem("\uE896", "Snabb", "n", () => shell.IsSimple && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Simple); }),
                 RailItem("\uE713", "Bränn CD", "c", () => shell.IsBurn && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Burn); }),
