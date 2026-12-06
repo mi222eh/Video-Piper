@@ -695,11 +695,13 @@ public sealed partial class MainPage : Page
                     .VerticalAlignment(VerticalAlignment.Center)
                     .Children(
                         new TextBlock()
+                            .Grid(column: 0)
                             .Text("Skivan")
                             .FontSize(13)
                             .FontWeight(FontWeights.SemiBold)
                             .VerticalAlignment(VerticalAlignment.Center),
                         new TextBox()
+                            .Grid(column: 1)
                             .Text(x => x.Binding(() => vm.DiscName).TwoWay().UpdateSourceTrigger(UpdateSourceTrigger.PropertyChanged))
                             .PlaceholderText("MIN CD")
                             .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
@@ -2829,7 +2831,7 @@ public sealed partial class MainPage : Page
             .Spacing(6)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .Children(
-                RailItem("\uE8B7", "Bibliotek", "b", () => shell.IsLibrary && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Library); }),
+                RailItem("\uE8B7", "Bibliotek", "b", () => shell.IsLibrary && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.AllMedia; }),
                 RailItem("\uE721", "Sök", "s", () => shell.IsLibrary && libraryVm.IsSearchActive, () => { shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.YouTubeSearch; }),
                 RailItem("\uE896", "Snabb", "n", () => shell.IsSimple && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Simple); }),
                 RailItem("\uE713", "Bränn CD", "c", () => shell.IsBurn && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Burn); }),
