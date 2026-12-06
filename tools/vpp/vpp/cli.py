@@ -310,7 +310,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.set_defaults(func=cmd_publish)
 
     p_inst = sub.add_parser("installer", help="Build Windows Velopack installer or portable distribution package.")
-    p_inst.add_argument("-v", "--app-version", default="3.2.0", help="Version string for installer (default: 3.2.0).")
+    p_inst.add_argument("-v", "--app-version", default="3.3.0", help="Version string for installer (default: 3.3.0).")
     p_inst.add_argument("-o", "--output", help="Output directory for packages (default: installer/output).")
     p_inst.add_argument("--publish", action="store_true", help="Force a fresh `vpp publish` before packaging.")
     p_inst.add_argument("--zip-only", action="store_true", help="Build portable ZIP archive only.")

@@ -21,7 +21,7 @@ APP_URL = "https://github.com/mi222eh/Video-Piper"
 UNINSTALL_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\VideoPiper"
 # Fallback version only; the real version is read from the installed exe
 # (see detect_version) so Add/Remove Programs never shows a stale version.
-APP_VERSION_FALLBACK = "3.2.0"
+APP_VERSION_FALLBACK = "3.3.0"
 
 
 def detect_version(install_dir: Path | None = None) -> str:
