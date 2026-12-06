@@ -1055,6 +1055,8 @@ public sealed partial class MainPage : Page
         var searchList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.SearchResults))
             .IsItemClickEnabled(true)
+            // Single (not None): ItemClick only fires in a selection mode (E2E D2).
+            .SelectionMode(ListViewSelectionMode.Single)
             .Visibility(x => x.Binding(() => vm.ShowSearchList).Convert(h => h ? Visibility.Visible : Visibility.Collapsed));
         searchList.ItemTemplate = Application.Current.Resources["SearchResultTemplate"] as DataTemplate;
         searchList.ItemClick += (_, e) =>
@@ -1527,7 +1529,10 @@ public sealed partial class MainPage : Page
         var libraryList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.FilteredItems))
             .SelectedItem(x => x.Binding(() => vm.SelectedItem).TwoWay())
-            .IsItemClickEnabled(true);
+            .IsItemClickEnabled(true)
+            // Single (not None): with the default None mode WinUI never raises
+            // ItemClick, so clicking a row never loaded it into the player (E2E D2).
+            .SelectionMode(ListViewSelectionMode.Single);
         libraryList.ItemTemplate = Application.Current.Resources["LibraryItemTemplate"] as DataTemplate;
         libraryList.ItemClick += (_, e) =>
         {
@@ -1821,6 +1826,8 @@ public sealed partial class MainPage : Page
         var queueList = new ListView()
             .Padding(new Thickness(4, 4, 4, 4))
             .IsItemClickEnabled(true)
+            // Single (not None): ItemClick only fires in a selection mode (E2E D2).
+            .SelectionMode(ListViewSelectionMode.Single)
             .ItemsSource(x => x.Binding(() => vm.QueueEntries))
             .SelectedItem(x => x.Binding(() => vm.SelectedQueueEntry).TwoWay());
         queueList.ItemTemplate = Application.Current.Resources["QueueEntryTemplate"] as DataTemplate;
