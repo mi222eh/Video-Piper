@@ -11,9 +11,15 @@ A lightweight cross-platform desktop application for downloading YouTube videos 
 ## ✨ Features
 
 - ⚡ **Direct YouTube download** — Spawns `yt-dlp` subprocesses with real-time progress streaming
-- 🎚️ **MP3 or MP4 output** — Pick audio (MP3) or video (MP4, up to 1080p); the choice is remembered
-- 📚 **Library mode** — A persistent library organized as `Channel / Playlist`, with per-item progress and local playback
-- 🔎 **YouTube search** — Debounced in-app search; download results straight into the library
+- 🎚️ **MP3 or MP4 output** — Pick audio (MP3) or video (MP4); the choice is remembered, and any library item can be re-downloaded as either format
+- 📚 **Library mode** — a persistent library organized as `Channel / Playlist`, with per-item progress, a download queue + retry-failed ("Misslyckades"), a missing-file prompt, and a **player pop-out** window with fullscreen
+- 🔎 **Unified search + media page** — Sök/Enter YouTube search with instant offline matches; a media page with offline badges, **Spela**/**Strömma**, and per-format download buttons
+- 📺 **Streaming (Windows)** — offline-first HLS playback via `yt-dlp` + ffmpeg (loopback relay); plays MP3/MP4 straight from YouTube, no download required
+- 📚 **Dual-format library** — every library item tracks MP3 **and** MP4
+- 🎚️ **Quality settings** — max resolution (480–2160p) and min framerate (24/30/60) per download, default 1080p/60
+- 🔁 **MP3 reuse for MP4** — when an MP3 already exists, the MP4 edition downloads video-only and merges it with ffmpeg
+- 💿 **Red Book audio CD burn** — writes a real audio CD (44.1 kHz/16-bit/stereo PCM via app-managed ffmpeg + IMAPI2 raw writer) with per-track progress
+- 📦 **Velopack installer + update notifications** — per-user, one-click, no admin/UAC; the app checks for updates on launch and on demand and shows a dismissible "Uppdatera nu" banner (never applied automatically)
 - 📁 **Native folder picker** — Uses `Windows.Storage.Pickers` for native Windows folder selection dialogs
 - 🎨 **Declarative C# Markup** — Fluent WinUI 3 UI built with Uno Platform C# Markup DSL
 - 🌓 **Dark & Light theme** — Built-in theme switching with persistent user preferences
@@ -123,6 +129,7 @@ right-click the file → **Properties** → tick **Unblock** → **OK**, then ru
 For detailed architectural guidelines, development workflows, and conventions, see:
 - [**AGENTS.md**](./AGENTS.md) — Comprehensive developer & agent guide
 - [**video-piper/README.md**](./video-piper/README.md) — Application project documentation
+- [**CHANGELOG.md**](./CHANGELOG.md) — release history (Keep a Changelog format)
 
 ---
 

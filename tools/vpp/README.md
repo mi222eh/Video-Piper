@@ -27,7 +27,7 @@ is standard-library only and shells out to `dotnet`.
 | `vpp run` | Build and launch the app. |
 | `vpp publish` | Publish a standalone executable (defaults to `win-x64`, Release). |
 | `vpp installer` | Build installer + distribution packages (runs `installer/build_installer.py` via `uv`). Flags: `--publish`, `--zip-only`, `--velopack-only`, `--msi` (legacy), `--upload`. Authenticode code signing is enabled with env vars `VPP_SIGN_PFX` (+ `VPP_SIGN_PFX_PASSWORD`); unsigned builds make Windows SmartScreen warn "Windows protected your PC". |
-| `vpp doctor` | Check prerequisites: `.NET` SDK, `yt-dlp`, `ffmpeg`, `uv`, `Velopack CLI`, and project detection. |
+| `vpp doctor` | Check prerequisites: `.NET` SDK, `yt-dlp`, `ffmpeg`, `uv`, `Velopack CLI`, WiX/MSI toolchain (on Windows), and project detection. |
 
 Useful flags on `build`/`run`: `-c/--configuration` (default `Debug`) and
 `-f/--framework` to override the auto-selected target framework.

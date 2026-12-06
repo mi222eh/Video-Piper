@@ -8,11 +8,13 @@ for `doctor`, checks for yt-dlp/ffmpeg. Stdlib-only.
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 try:
@@ -178,6 +180,35 @@ def _check_tool(name: str, extra_paths: list[str]) -> tuple[bool, str]:
             return True, str(full)
     return False, ""
 
+def find_vs_msbuild() -> str | None:
+    """Locate the full-framework VS MSBuild.exe (needed for the 32-bit Wix 3.x tasks).
+
+    Wix 3.x tasks are 32-bit-in-proc MSBuild tasks that fail to load into the
+    .NET 10 / x64 MSBuild 18 runtime (MSB4062). Full-framework VS MSBuild loads
+    them fine. Returns None if no install is found.
+    """
+    candidates = glob.glob(
+        r"C:\Program Files\Microsoft Visual Studio\*\*\MSBuild\Current\Bin\MSBuild.exe"
+    )
+    candidates = [c for c in candidates if Path(c).is_file()]
+    if not candidates:
+        return None
+    # Highest version wins — sort by (major, minor) tuple
+    def version_key(path: str):
+        parts = Path(path).parts
+        try:
+            major = int(parts[parts.index("Microsoft Visual Studio") + 1])
+            minor = parts[parts.index("Microsoft Visual Studio") + 2]
+            try:
+                minor_num = int(minor)
+            except ValueError:
+                minor_num = 0
+            return (major, minor_num)
+        except (ValueError, IndexError):
+            return (0, 0)
+    candidates.sort(key=version_key, reverse=True)
+    return candidates[0]
+
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     print("Video-Piper environment check\n")
@@ -214,7 +245,25 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     vpk_detail = vpk if vpk else "not found (`dotnet tool install --global vpk`, or use --zip-only)"
     print(f"  {vpk_status} {'Velopack':<10} {vpk_detail}")
 
-    # Project root sanity
+    # WiX toolchain (needed for `vpp installer --msi`; the Velopack installer works without it)
+    if platform.system() == "Windows":
+        wix_root = os.environ.get("VPP_WIX_DIR") or str(Path(tempfile.gettempdir()) / "wix_root")
+        wix_targets = Path(wix_root) / "wix.targets"
+        if wix_targets.is_file():
+            wix_status, wix_detail = "[ OK ]", f"WiX 3.14 toolchain at {wix_root}"
+        else:
+            wix_status, wix_detail = "[MISS]", (
+                f"WiX 3.14 binaries not found at {wix_root} — extract wix314-binaries.zip there "
+                "or set VPP_WIX_DIR (needed for `vpp installer --msi`; the Velopack installer works without it)"
+            )
+        print(f"  {wix_status} {'WiX':<10} {wix_detail}")
+
+        # Full-framework VS MSBuild (Wix 3.x tasks only load into it, not `dotnet msbuild`)
+        vs_msbuild = find_vs_msbuild()
+        vs_status = "[ OK ]" if vs_msbuild else "[INFO]"
+        vs_detail = vs_msbuild if vs_msbuild else "not found (needed only for `vpp installer --msi`)"
+        print(f"  {vs_status} {'VS MSBuild':<10} {vs_detail}")
+
     try:
         root = find_project_root()
         print(f"\n  [ OK ] project      {root}")
@@ -270,7 +319,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--upload", action="store_true", help="Also upload the Velopack release to GitHub Releases (needs GITHUB_TOKEN).")
     p_inst.set_defaults(func=cmd_installer)
 
-    p_doc = sub.add_parser("doctor", help="Check prerequisites (.NET SDK, yt-dlp, ffmpeg, Inno Setup).")
+    p_doc = sub.add_parser("doctor", help="Check prerequisites (.NET SDK, yt-dlp, ffmpeg, uv, Velopack, WiX/MSI toolchain).")
     p_doc.set_defaults(func=cmd_doctor)
 
     return parser
