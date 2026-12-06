@@ -85,6 +85,7 @@ public partial class App : Application
         // first by the ThemeResource resolver, so an app-owned token always resolves to the
         // intended color for the current theme.
         var pageBg = Application.Current.Resources;
+        var lightVp = VpColors.LightTheme;
         pageBg.ThemeDictionaries["Light"] = new ResourceDictionary
         {
             // This Uno/WinAppSDK build's Light entries for the text fills resolve to the
@@ -96,26 +97,27 @@ public partial class App : Application
             // Tertiary: 36% black -> decorative glyphs only (2.8:1, never readable text).
             ["TextFillColorTertiaryBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x5C, 0, 0, 0)),
             ["VpPageBackgroundBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF3, 0xF3, 0xF3)),
-            // Light-theme solid state colors: AA-passing on white cards AND on their
-            // own 13% tinted state cards (5.79:1 / 5.60:1 / 5.17:1).
-            ["VpSuccessBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x16, 0x65, 0x34)),
-            ["VpWarningBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x85, 0x4D, 0x0E)),
-            ["VpErrorBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xB9, 0x1C, 0x1C)),
-            ["VpSuccessBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0x16, 0x65, 0x34)),
-            ["VpSuccessBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0x16, 0x65, 0x34)),
-            ["VpWarningBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0x85, 0x4D, 0x0E)),
-            ["VpWarningBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0x85, 0x4D, 0x0E)),
-            ["VpErrorBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0xB9, 0x1C, 0x1C)),
-            ["VpErrorBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0xB9, 0x1C, 0x1C)),
+            // Light-theme solid state colors (VpColors single source): AA-passing on
+            // white cards AND on their own 13% tinted state cards (5.79:1 / 5.60:1 / 5.17:1).
+            ["VpSuccessBrush"] = lightVp.Success,
+            ["VpWarningBrush"] = lightVp.Warning,
+            ["VpErrorBrush"] = lightVp.Error,
+            ["VpSuccessBgBrush"] = lightVp.SuccessBg,
+            ["VpSuccessBorderBrush"] = lightVp.SuccessBorder,
+            ["VpWarningBgBrush"] = lightVp.WarningBg,
+            ["VpWarningBorderBrush"] = lightVp.WarningBorder,
+            ["VpErrorBgBrush"] = lightVp.ErrorBg,
+            ["VpErrorBorderBrush"] = lightVp.ErrorBorder,
         };
+        var darkVp = VpColors.DarkThemeError;
         pageBg.ThemeDictionaries["Dark"] = new ResourceDictionary
         {
             ["VpPageBackgroundBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x20, 0x20, 0x20)),
-            // Dark-theme red: AA-passing even on its own 13% tinted error card
+            // Dark-theme red (VpColors single source): AA-passing even on its own 13% tinted error card
             // (#2C2C2C card + 34% tint -> 5.57:1 with #FCA5A5; #F87171 only reaches 4.15:1).
-            ["VpErrorBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xFC, 0xA5, 0xA5)),
-            ["VpErrorBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0xFC, 0xA5, 0xA5)),
-            ["VpErrorBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0xFC, 0xA5, 0xA5)),
+            ["VpErrorBrush"] = darkVp.Error,
+            ["VpErrorBgBrush"] = darkVp.ErrorBg,
+            ["VpErrorBorderBrush"] = darkVp.ErrorBorder,
         };
 
         var builder = this.CreateBuilder(args)
