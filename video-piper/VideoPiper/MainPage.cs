@@ -2144,7 +2144,9 @@ public sealed partial class MainPage : Page
         var dockedPlayer = new MediaPlayerElement()
             .Stretch(Stretch.Uniform)
             .Background(new SolidColorBrush(Colors.Black))
-            .Visibility(x => x.Binding(() => vm.IsDockedPlayerVisible).Convert(v => v ? Visibility.Visible : Visibility.Collapsed))
+            // Visibility driven by SyncStageVisibility (code) — the markup binding never
+            // re-evaluated (E2E defect: player surface stayed visible under overlays).
+            .Visibility(Visibility.Collapsed)
             .AutoPlay(false)
             .AreTransportControlsEnabled(false)
             .Source(x => x.Binding(() => vm.PlayerSourceUri).Convert(uri =>
@@ -2244,7 +2246,10 @@ public sealed partial class MainPage : Page
             .Spacing(10)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.ShowMissingPrompt).Convert(m => m ? Visibility.Visible : Visibility.Collapsed))
+            // Visibility is driven by SyncStageVisibility (code), not a markup binding: the
+            // C#-Markup Visibility binding never re-evaluated for these computed VM props,
+            // so every overlay rendered on top of each other (E2E defect).
+            .Visibility(Visibility.Collapsed)
             .Children(
                 new FontIcon().Glyph("\uE895").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Filen saknas på disk").FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
@@ -2261,7 +2266,7 @@ public sealed partial class MainPage : Page
             .Spacing(8)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.PlayerIsStreamLoading).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
+            .Visibility(Visibility.Collapsed)
             .Children(
                 new ProgressRing().Width(34).Height(34).IsActive(true).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")),
                 new TextBlock()
@@ -2283,7 +2288,7 @@ public sealed partial class MainPage : Page
             .MaxWidth(460)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.PlayerStreamError).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
+            .Visibility(Visibility.Collapsed)
             .Children(
                 // Assertive live region (#55): a stream failure is a failure surface.
                 streamErrorText,
@@ -2301,7 +2306,7 @@ public sealed partial class MainPage : Page
             .Spacing(10)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.IsPlayerVisible).Convert(v => v ? Visibility.Collapsed : Visibility.Visible))
+            .Visibility(Visibility.Visible)
             .Children(
                 new FontIcon().Glyph("\uE714").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Inget spelas nu").FontSize(14).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
@@ -2316,7 +2321,7 @@ public sealed partial class MainPage : Page
             .Spacing(8)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(x => x.Binding(() => vm.PlayerIsPopOut).Convert(p => p ? Visibility.Visible : Visibility.Collapsed))
+            .Visibility(Visibility.Collapsed)
             .Children(
                 new FontIcon().Glyph("\uE835").FontSize(32).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Spelas i eget fönster").FontSize(13).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
@@ -2523,7 +2528,7 @@ public sealed partial class MainPage : Page
         // ── Selected-item action block ───────────────────────────────────────────
         var selectedBlock = new StackPanel()
             .Spacing(8)
-            .Visibility(x => x.Binding(() => vm.IsItemSelected).Convert(sel => sel ? Visibility.Visible : Visibility.Collapsed))
+            .Visibility(Visibility.Collapsed)
             .Children(
                 new StackPanel()
                     .Orientation(Orientation.Horizontal)
@@ -2626,7 +2631,7 @@ public sealed partial class MainPage : Page
             .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
             .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1))
-            .Visibility(x => x.Binding(() => vm.IsQueueActive).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
+            .Visibility(Visibility.Collapsed)
             .Child(
                 new Grid()
                     .ColumnDefinitions(
@@ -2688,6 +2693,47 @@ public sealed partial class MainPage : Page
                         queueMini.Grid(row: 4)
                     )
             );
+
+        // Code-driven visibility sync for the player stage overlays and the selected-item /
+        // queue-mini blocks. The C#-Markup `.Visibility(x => x.Binding(...))` bindings on
+        // these elements never re-evaluated when the computed VM properties changed
+        // (IsPlayerVisible, ShowMissingPrompt, PlayerIsPopOut, IsDockedPlayerVisible,
+        // IsItemSelected, IsQueueActive) — at runtime every overlay stacked on top of the
+        // others and the rest state never hid. Syncing from PropertyChanged is the
+        // deterministic fix and matches how SyncQueueDrawer/SyncPlayerStage already work.
+        // The VM raises every one of these properties (verified in LibraryViewModel*.cs).
+        void SyncStageVisibility()
+        {
+            missingPrompt.Visibility = vm.ShowMissingPrompt ? Visibility.Visible : Visibility.Collapsed;
+            loadingOverlay.Visibility = vm.PlayerIsStreamLoading ? Visibility.Visible : Visibility.Collapsed;
+            streamError.Visibility = string.IsNullOrEmpty(vm.PlayerStreamError) ? Visibility.Collapsed : Visibility.Visible;
+            popOutIndicator.Visibility = vm.PlayerIsPopOut ? Visibility.Visible : Visibility.Collapsed;
+            restState.Visibility = vm.IsPlayerVisible ? Visibility.Collapsed : Visibility.Visible;
+            dockedPlayer.Visibility = vm.IsDockedPlayerVisible ? Visibility.Visible : Visibility.Collapsed;
+            selectedBlock.Visibility = vm.IsItemSelected ? Visibility.Visible : Visibility.Collapsed;
+            queueMini.Visibility = vm.IsQueueActive ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        vm.PropertyChanged += (_, e) =>
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(LibraryViewModel.PlayerTitle):
+                case nameof(LibraryViewModel.PlayerSubtitle):
+                case nameof(LibraryViewModel.PlayerSourceUri):
+                case nameof(LibraryViewModel.PlayerStreamError):
+                case nameof(LibraryViewModel.PlayerStreamStatus):
+                case nameof(LibraryViewModel.PlayerIsStreamLoading):
+                case nameof(LibraryViewModel.PlayerIsPopOut):
+                case nameof(LibraryViewModel.IsItemSelected):
+                case nameof(LibraryViewModel.SelectedFileMissing):
+                case nameof(LibraryViewModel.IsBusy):
+                case nameof(LibraryViewModel.QueueCount):
+                    SyncStageVisibility();
+                    break;
+            }
+        };
+        SyncStageVisibility();
     }
 
     private static Button BuildPlayerKindButton(LibraryViewModel vm, MediaKind kind)
