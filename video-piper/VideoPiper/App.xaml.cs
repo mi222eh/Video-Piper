@@ -108,6 +108,17 @@ public partial class App : Application
             ["VpWarningBorderBrush"] = lightVp.WarningBorder,
             ["VpErrorBgBrush"] = lightVp.ErrorBg,
             ["VpErrorBorderBrush"] = lightVp.ErrorBorder,
+            // Studio Black light palette (surface ramp + accent + text).
+            ["VpAccentBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x00, 0x67, 0xC0)),
+            ["VpAccentHoverBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x1A, 0x78, 0xCF)),
+            ["VpAccentBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0x00, 0x67, 0xC0)),
+            ["VpAccentBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0x00, 0x67, 0xC0)),
+            ["VpBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF5, 0xF6, 0xF8)),
+            ["VpSurfaceBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xFF, 0xFF, 0xFF)),
+            ["VpSurfaceAltBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xEE, 0xF1, 0xF5)),
+            ["VpSurfaceStrokeBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(26, 0, 0, 0)),
+            ["VpTextBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x17, 0x18, 0x1C)),
+            ["VpTextSecondaryBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5A, 0x61, 0x70)),
         };
         var darkVp = VpColors.DarkThemeError;
         pageBg.ThemeDictionaries["Dark"] = new ResourceDictionary
@@ -118,6 +129,17 @@ public partial class App : Application
             ["VpErrorBrush"] = darkVp.Error,
             ["VpErrorBgBrush"] = darkVp.ErrorBg,
             ["VpErrorBorderBrush"] = darkVp.ErrorBorder,
+            // Studio Black dark palette (surface ramp + accent + text).
+            ["VpAccentBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5C, 0xC8, 0xFF)),
+            ["VpAccentHoverBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x8A, 0xD4, 0xFF)),
+            ["VpAccentBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0x5C, 0xC8, 0xFF)),
+            ["VpAccentBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0x5C, 0xC8, 0xFF)),
+            ["VpBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x0B, 0x0D, 0x12)),
+            ["VpSurfaceBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x14, 0x17, 0x1F)),
+            ["VpSurfaceAltBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x1B, 0x1F, 0x2A)),
+            ["VpSurfaceStrokeBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(36, 255, 255, 255)),
+            ["VpTextBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF2, 0xF4, 0xF8)),
+            ["VpTextSecondaryBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA3, 0xB2)),
         };
 
         var builder = this.CreateBuilder(args)
