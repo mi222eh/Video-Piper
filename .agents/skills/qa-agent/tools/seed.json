@@ -1,0 +1,66 @@
+{
+  "Version": 1,
+  "Items": [
+    {
+      "Id": "e2e-normal",
+      "Title": "Normal Track",
+      "Uploader": "E2E Channel",
+      "Kind": 0,
+      "Status": 2,
+      "FilePath": "<SEED_LIBRARY_ROOT>\\E2E Channel\\Normal Track [e2e-normal].mp3",
+      "AudioFilePath": "<SEED_LIBRARY_ROOT>\\E2E Channel\\Normal Track [e2e-normal].mp3",
+      "DurationSeconds": 3.0,
+      "AddedUtc": "2026-12-06T10:00:00+00:00",
+      "CompletedUtc": "2026-12-06T10:01:00+00:00"
+    },
+    {
+      "Id": "e2e-second",
+      "Title": "Second Track",
+      "Uploader": "E2E Channel",
+      "Kind": 0,
+      "Status": 2,
+      "FilePath": "<SEED_LIBRARY_ROOT>\\E2E Channel\\Second Track [e2e-second].mp3",
+      "AudioFilePath": "<SEED_LIBRARY_ROOT>\\E2E Channel\\Second Track [e2e-second].mp3",
+      "DurationSeconds": 3.0,
+      "AddedUtc": "2026-12-06T09:00:00+00:00",
+      "CompletedUtc": "2026-12-06T09:01:00+00:00"
+    },
+    {
+      "Id": "e2e-third",
+      "Title": "Third Track",
+      "Uploader": "E2E Channel",
+      "Kind": 0,
+      "Status": 2,
+      "FilePath": "<SEED_LIBRARY_ROOT>\\E2E Channel\\Third Track [e2e-third].mp3",
+      "AudioFilePath": "<SEED_LIBRARY_ROOT>\\E2E Channel\\Third Track [e2e-third].mp3",
+      "DurationSeconds": 3.0,
+      "AddedUtc": "2026-12-06T08:00:00+00:00",
+      "CompletedUtc": "2026-12-06T08:01:00+00:00"
+    },
+    {
+      "Id": "e2e-long",
+      "Title": "EXTREMELY LONG TRACK TITLE FOR TEXT OVERFLOW TESTING IN THE STUDIO BLACK REDESIGN - EXTREMELY LONG TRACK TITLE FOR TEXT OVERFLOW TESTING IN THE STUDIO BLACK REDESIGN - THE FINAL WORD",
+      "Uploader": "Long Title Channel",
+      "Kind": 0,
+      "Status": 2,
+      "FilePath": "<SEED_LIBRARY_ROOT>\\Long Title Channel\\EXTREMELY LONG TRACK TITLE FOR TEXT OVERFLOW TESTING IN THE STUDIO BLACK REDESIGN - EXTREMELY LONG TRACK TITLE FOR TEXT OVERFLOW TESTING IN THE STUDIO BLACK REDESIGN - THE FINAL WORD [e2e-long].mp3",
+      "AudioFilePath": "<SEED_LIBRARY_ROOT>\\Long Title Channel\\EXTREMELY LONG TRACK TITLE FOR TEXT OVERFLOW TESTING IN THE STUDIO BLACK REDESIGN - EXTREMELY LONG TRACK TITLE FOR TEXT OVERFLOW TESTING IN THE STUDIO BLACK REDESIGN - THE FINAL WORD [e2e-long].mp3",
+      "VideoFilePath": "<SEED_LIBRARY_ROOT>\\Long Title Channel\\EXTREMELY LONG TRACK TITLE FOR TEXT OVERFLOW TESTING IN THE STUDIO BLACK REDESIGN - EXTREMELY LONG TRACK TITLE FOR TEXT OVERFLOW TESTING IN THE STUDIO BLACK REDESIGN - THE FINAL WORD [e2e-long].mp4",
+      "DurationSeconds": 3.0,
+      "AddedUtc": "2026-12-06T07:00:00+00:00",
+      "CompletedUtc": "2026-12-06T07:01:00+00:00"
+    },
+    {
+      "Id": "e2e-broken",
+      "Title": "Broken File (missing on disk)",
+      "Uploader": "Broken Channel",
+      "Kind": 0,
+      "Status": 2,
+      "FilePath": "<SEED_LIBRARY_ROOT>\\Broken Channel\\Broken File [e2e-broken].mp3",
+      "AudioFilePath": "<SEED_LIBRARY_ROOT>\\Broken Channel\\Broken File [e2e-broken].mp3",
+      "DurationSeconds": 3.0,
+      "AddedUtc": "2026-12-06T06:00:00+00:00",
+      "CompletedUtc": "2026-12-06T06:01:00+00:00"
+    }
+  ]
+}
