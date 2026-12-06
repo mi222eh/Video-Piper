@@ -1375,44 +1375,70 @@ public sealed partial class MainPage : Page
 
             if (countFunc is not null)
             {
-                chip.Content = new Grid().Children(
-                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
-                        .VerticalAlignment(VerticalAlignment.Center)
-                        .Children(
-                            new FontIcon().Glyph(glyph).FontSize(13).VerticalAlignment(VerticalAlignment.Center),
-                            new TextBlock().Text(label).FontSize(12).FontWeight(FontWeights.SemiBold).VerticalAlignment(VerticalAlignment.Center)
-                        ),
-                    new Border()
-                        .HorizontalAlignment(HorizontalAlignment.Right)
-                        .VerticalAlignment(VerticalAlignment.Top)
-                        .Padding(new Thickness(5, 1, 5, 1))
-                        .MinWidth(16)
-                        .CornerRadius(new CornerRadius(6))
-                        .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
-                        .Child(
-                            new TextBlock()
-                                .Text(x => x.Binding(() => vm.SidebarCountsVersion).Convert(_ => countFunc()))
-                                .FontSize(11)
-                                .FontWeight(FontWeights.SemiBold)
-                                .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                                .HorizontalAlignment(HorizontalAlignment.Center)
-                        )
-                );
+                chip.Content = new Grid()
+                    .ColumnDefinitions(
+                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = GridLength.Auto }
+                    )
+                    .ColumnSpacing(6)
+                    .Children(
+                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Grid(column: 0)
+                            .Children(
+                                new FontIcon().Glyph(glyph).FontSize(13).VerticalAlignment(VerticalAlignment.Center),
+                                new TextBlock().Text(label).FontSize(12).FontWeight(FontWeights.SemiBold).VerticalAlignment(VerticalAlignment.Center)
+                            ),
+                        new Border()
+                            .Grid(column: 1)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Padding(new Thickness(5, 1, 5, 1))
+                            .MinWidth(16)
+                            .CornerRadius(new CornerRadius(6))
+                            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+                            .Child(
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.SidebarCountsVersion).Convert(_ => countFunc()))
+                                    .FontSize(11)
+                                    .FontWeight(FontWeights.SemiBold)
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                                    .HorizontalAlignment(HorizontalAlignment.Center)
+                            )
+                    );
             }
 
             return chip;
         }
 
-        var chips = new StackPanel()
-            .Orientation(Orientation.Horizontal)
-            .Spacing(6)
+        // ScrollViewer (not a bare StackPanel): at narrow window widths the four chips +
+        // counts overflow the header and clip mid-word ("Alla fi", "Misslyckac") — E2E D3.
+        // The ScrollViewer's horizontal ScrollMode is enabled so the row scrolls when it
+        // does not fit; the scrollbar itself stays hidden (Auto) and only appears while
+        // scrolling. WrapGrid was tried first but crashes WinUI 3 at startup
+        // (0xc000027b in Microsoft.UI.Xaml.dll), so it is deliberately not used.
+        var chipsScroll = new ScrollViewer()
+            .HorizontalScrollBarVisibility(ScrollBarVisibility.Hidden)
+            .VerticalScrollBarVisibility(ScrollBarVisibility.Disabled)
+            .HorizontalScrollMode(ScrollMode.Auto)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Children(
-                SectionChip("\uE8B7", "Alla filer", LibrarySidebarSection.AllMedia, () => vm.TotalCount.ToString()),
-                SectionChip("\uE8D6", "Ljudfiler", LibrarySidebarSection.AudioOnly, () => vm.AudioCount.ToString()),
-                SectionChip("\uE714", "Videofiler", LibrarySidebarSection.VideoOnly, () => vm.VideoCount.ToString()),
-                SectionChip("\uE783", "Misslyckades", LibrarySidebarSection.FailedOnly, () => vm.FailedCount.ToString())
+            .Content(
+                new StackPanel()
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(6)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        SectionChip("\uE8B7", "Alla filer", LibrarySidebarSection.AllMedia, () => vm.TotalCount.ToString()),
+                        SectionChip("\uE8D6", "Ljudfiler", LibrarySidebarSection.AudioOnly, () => vm.AudioCount.ToString()),
+                        SectionChip("\uE714", "Videofiler", LibrarySidebarSection.VideoOnly, () => vm.VideoCount.ToString()),
+                        SectionChip("\uE783", "Misslyckades", LibrarySidebarSection.FailedOnly, () => vm.FailedCount.ToString())
+                    )
             );
+
+        // A Star-column Grid gives the ScrollViewer a bounded width, so it scrolls
+        // instead of being measured at the chips' full desired width (which clipped).
+        var chips = new Grid()
+            .ColumnDefinitions(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) })
+            .Children(chipsScroll.Grid(column: 0));
 
         // Library folder chip: the old sidebar's folder box, demoted to the header.
         var folderChip = new Border()
