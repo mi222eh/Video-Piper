@@ -1288,6 +1288,7 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
 
     private async Task PasteAsync()
     {
+#if WINDOWS
         try
         {
             var text = await Windows.ApplicationModel.DataTransfer.Clipboard.GetContent().GetTextAsync();
@@ -1300,6 +1301,8 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         {
             // Clipboard unavailable — ignore.
         }
+#endif
+        await Task.CompletedTask;
     }
 
     private void ClosePlayer()
@@ -1363,8 +1366,11 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
     {
         if (_popOutWindow is { } window)
         {
+            // Unhook first so the window's own Closed handler cannot race a restore.
             window.ClosedChanged -= OnPopOutWindowClosed;
             _popOutWindow = null;
+            // Close() fires the window's Closed handler, which stops the pop-out's own
+            // MediaPlayer (bug 3) — no audio survives the close.
             window.Close();
         }
         if (_playerPopOutOpen)
@@ -1548,8 +1554,18 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
     private void OnPropertyChanged([CallerMemberName] string? name = null)
         => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
+    /// <summary>Optional inline UI poster (set by tests to run updates synchronously).</summary>
+    public static Action<Action>? UiPoster;
+
     private static void OnUi(Action action)
     {
+        if (UiPoster is { } poster)
+        {
+            poster(action);
+            return;
+        }
+
+#if WINDOWS
         if (App.MainWindowInstance?.DispatcherQueue is { } queue)
         {
             if (queue.HasThreadAccess)
@@ -1565,5 +1581,8 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         {
             action();
         }
+#else
+        action();
+#endif
     }
 }

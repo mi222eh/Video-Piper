@@ -32,6 +32,12 @@
     <Compile Include="..\..\VideoPiper\ViewModels\CdBurnViewModel.cs" Link="ViewModels\%(Filename)%(Extension)" />
     <Compile Include="..\..\VideoPiper\ViewModels\RelayCommand.cs" Link="ViewModels\%(Filename)%(Extension)" />
     <Compile Include="..\..\VideoPiper\Services\Contrast.cs" Link="Services\%(Filename)%(Extension)" />
+    <!-- LibraryViewModel + its deps (player bug repro tests). -->
+    <Compile Include="..\..\VideoPiper\ViewModels\LibraryViewModel.cs" Link="ViewModels\%(Filename)%(Extension)" />
+    <Compile Include="..\..\VideoPiper\ViewModels\LibraryViewModel.Queue.cs" Link="ViewModels\%(Filename)%(Extension)" />
+    <Compile Include="..\..\VideoPiper\Services\LibraryDownloadService.cs" Link="Services\%(Filename)%(Extension)" />
+    <Compile Include="..\..\VideoPiper\Services\FolderPickerService.cs" Link="Services\%(Filename)%(Extension)" />
+    <Compile Include="..\..\VideoPiper\ViewModels\LibraryQueueEntry.cs" Link="ViewModels\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
