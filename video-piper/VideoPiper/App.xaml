@@ -19,6 +19,17 @@
         <SolidColorBrush x:Key="VpAccentHoverBrush" Color="#FF8AD4FF"/>
         <SolidColorBrush x:Key="VpAccentBgBrush" Color="#225CC8FF"/>
         <SolidColorBrush x:Key="VpAccentBorderBrush" Color="#665CC8FF"/>
+        <!-- Accent foreground: glyphs/text ON an accent fill. Dark theme: ink on light cyan
+            (11.1:1); light theme overrides to white (5.7:1). White-on-accent was 1.88:1. -->
+        <SolidColorBrush x:Key="VpAccentFgBrush" Color="#FF0B0D12"/>
+
+        <!-- Primary button: the app's OWN accent (not the Windows system accent, which varies
+            per machine and clashed with the Vp* cyan). Foreground = VpAccentFgBrush. -->
+        <Style x:Key="VpAccentButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{ThemeResource VpAccentBrush}"/>
+            <Setter Property="Foreground" Value="{ThemeResource VpAccentFgBrush}"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
 
         <!-- Surface ramp (dark defaults; App.ApplyTheme swaps the Color for light) -->
         <Color x:Key="VpBgColor">#FF0B0D12</Color>
@@ -69,6 +80,7 @@
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
 
                     <!-- Thumbnail (cached offline when available) with a glyph fallback -->
@@ -88,7 +100,7 @@
 
                     <!-- Details & Progress -->
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                        <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="{Binding StatusText}" FontSize="12"
                                    TextTrimming="CharacterEllipsis"
@@ -106,6 +118,30 @@
                         <TextBlock Text="{Binding KindLabel}" FontSize="11" FontWeight="SemiBold"
                                    Foreground="{ThemeResource VpTextSecondaryBrush}"/>
                     </Border>
+
+                    <Button Grid.Column="3" MinWidth="32" Height="32" Padding="6,4,6,4" CornerRadius="6" VerticalAlignment="Center" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Åtgärder" AutomationProperties.Name="Åtgärder för raden">
+                        <FontIcon FontSize="14" Glyph="&#xE712;"/>
+                        <Button.Flyout>
+                            <MenuFlyout>
+                                <MenuFlyoutItem Text="Spela"
+                                                Command="{StaticResource VpRowPlayCommand}"
+                                                CommandParameter="{Binding}"/>
+                                <MenuFlyoutItem Text="Ladda ner som MP3"
+                                                Command="{StaticResource VpRowDownloadAudioCommand}"
+                                                CommandParameter="{Binding}"/>
+                                <MenuFlyoutItem Text="Ladda ner som MP4"
+                                                Command="{StaticResource VpRowDownloadVideoCommand}"
+                                                CommandParameter="{Binding}"/>
+                                <MenuFlyoutItem Text="Öppna mapp"
+                                                Command="{StaticResource VpRowOpenFolderCommand}"
+                                                CommandParameter="{Binding}"/>
+                                <MenuFlyoutSeparator/>
+                                <MenuFlyoutItem Text="Ta bort"
+                                                Command="{StaticResource VpRowDeleteCommand}"
+                                                CommandParameter="{Binding}"/>
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
                 </Grid>
             </Border>
         </DataTemplate>
@@ -138,8 +174,8 @@
                         </Grid>
                     </Border>
 
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="{Binding MetaText}" FontSize="12" TextTrimming="CharacterEllipsis"
                                    Foreground="{ThemeResource VpTextSecondaryBrush}"/>
@@ -166,13 +202,13 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Status glyph -->
-                    <FontIcon Grid.Column="0" FontSize="13"
+                    <FontIcon Grid.Column="0" FontSize="14"
                               VerticalAlignment="Center"
                               Glyph="{Binding StatusGlyph}"
                               Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}"/>
 
                     <!-- Title + status + per-item progress -->
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                         <TextBlock Text="{Binding Title}" FontSize="12"
                                    FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis"/>
@@ -215,8 +251,8 @@
                               Foreground="{Binding IsSelected, Converter={StaticResource AccentBrushWhenTrue}}"
                               Glyph="{Binding IsSelected, Converter={StaticResource BurnCheckGlyph}}"/>
 
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                        <TextBlock Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="{Binding DurationFormatted}" FontSize="12"
                                    TextTrimming="CharacterEllipsis"

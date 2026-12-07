@@ -29,17 +29,31 @@ public sealed partial class MainPage : Page
     // App-update banner state (built once from the SettingsViewModel).
     private Border? _updateBanner;
     private bool _updateBannerDismissed;
-    // Player stage + queue drawer (built once in the constructor; SyncPlayerStage /
-    // SyncQueueDrawer toggle their visibility with the active mode).
-    private readonly Border _playerStage;
-    private readonly Grid _queueDrawerHost;
-    // Theater mode (video-hero): the player stage expands to fill the content region
-    // while watching, and the browse content collapses. Driven entirely from code
-    // (SyncTheater) — never a markup visibility binding (E2E D1 lesson).
+    // Persistent player (media-app shell): the video host (theater surface, a child of
+    // the content column), the bottom player bar, the dock band (queue/error InfoBars +
+    // bar) and the queue drawer host. SyncPlayerDock / SyncTheater / SyncDockState
+    // toggle their visibility from code (D1 lesson).
+    private Grid _playerVideoHost;
+    private Border _playerBar;
+    private Grid _playerDockHost;
+    private InfoBar _queueInfoBar = null!;
+    private InfoBar _errorInfoBar = null!;
+    private Grid _queueDrawerHost;
+    // Bar faces / control groups SyncDockState flips (assigned in BuildPlayer).
+    private StackPanel _playerIdle;
+    private StackPanel _playerNowPlaying;
+    private Grid _playerTransport;
+    private StackPanel _playerControls;
+    private StackPanel _playerKindSwitch;
+    private Button _errorRetryButton = null!;
+    // Theater mode (video-hero): the video host fills the content region while watching
+    // and the browse content collapses. Driven entirely from code (SyncTheater) —
+    // never a markup visibility binding (E2E D1 lesson).
     private bool _theaterMode;
-    private Grid? _contentColumn;
+    private bool _theaterActive;
+    private bool _theaterShown;
     private Button? _theaterToggleButton;
-    private Grid? _rootGrid;
+    private Button? _theaterExpandButton;
 
 
     public MainPage()
@@ -53,6 +67,9 @@ public sealed partial class MainPage : Page
         _settingsVm = App.Host.Services.GetRequiredService<SettingsViewModel>();
         _settingsVm.PropertyChanged += OnSettingsVmPropertyChanged;
         _burnVm = App.Host.Services.GetRequiredService<CdBurnViewModel>();
+        // Row-menu delete confirmation lives in the UI layer (consequence-named dialog);
+        // the VM asks through this pluggable hook.
+        LibraryViewModel.DeleteConfirmationHook = ConfirmDeleteAsync;
 
         // Lazy mode init (#40): the views are empty slots until their mode is
         // first activated - SyncModeViews builds the content and starts the
@@ -63,40 +80,42 @@ public sealed partial class MainPage : Page
         _burnView = new Grid();
         _settingsView = new Grid();
 
-        // Studio Black shell: 72px nav rail (left, full height) + 48px title strip
-        // (top) + the mode views (center) + the persistent player stage (right column)
-        // + the queue drawer (overlay). SyncModeViews / SyncPlayerStage / SyncQueueDrawer
-        // keep the stage and drawer in sync with the active mode.
-        _playerStage = BuildPlayerStage(_libraryVm, ExitTheater);
+        // Media-app shell: 88px nav rail (left, full height) + 48px title strip (top) +
+        // the mode views (center) + the persistent player dock (bottom: queue/error
+        // InfoBars + player bar). The video surface is a child of the content column and
+        // is revealed by theater mode (SyncTheater) — theater stays the primary player.
+        BuildPlayer(_libraryVm, ExitTheater);
         _queueDrawerHost = new Grid();
+        // The drawer's bindings resolve against this DataContext (it lives outside every
+        // mode view — same reason as the player hosts below).
+        _queueDrawerHost.DataContext(_libraryVm);
 
         var viewHost = new Grid()
             .Children(
                 _simpleView,
                 _libraryView,
                 _burnView,
-                _settingsView
+                _settingsView,
+                _playerVideoHost
             );
 
         var root = new Grid()
             .ColumnDefinitions(
-                new ColumnDefinition { Width = new GridLength(72) },  // Nav rail
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, // Content column
-                new ColumnDefinition { Width = new GridLength(360) }  // Player stage column
+                new ColumnDefinition { Width = new GridLength(88) },  // Nav rail
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } // Content column
             )
             .RowDefinitions(
                 new RowDefinition { Height = new GridLength(48) }, // Title strip
-                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // Content + stage
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Content
+                new RowDefinition { Height = GridLength.Auto } // Player dock
             )
             .Children(
                 BuildNavRail(_shell, _libraryVm).Grid(row: 0, rowSpan: 2, column: 0),
                 BuildTitleStrip(_shell, _simpleVm, _libraryVm).Grid(row: 0, column: 1),
                 viewHost.Grid(row: 1, column: 1),
-                _playerStage.Grid(row: 1, column: 2),
+                _playerDockHost.Grid(row: 2, column: 0, columnSpan: 2),
                 _queueDrawerHost.Grid(row: 1, column: 1)
             );
-        _contentColumn = viewHost;
-        _rootGrid = root;
 
         this
             .Background(ThemeResource.Get<Brush>("VpBgBrush"))
@@ -139,7 +158,7 @@ public sealed partial class MainPage : Page
         _libraryVm.PropertyChanged += OnLibraryVmPropertyChanged;
         // Theater mode: entering playback (any Spela action raises PlaybackRequested)
         // expands the player to the main screen area. The docked TryPlay wiring stays
-        // inside BuildPlayerStage; this handler only flips the layout flag.
+        // inside BuildPlayer; this handler only flips the layout flag.
         _libraryVm.PlaybackRequested += () =>
         {
             _theaterMode = true;
@@ -189,6 +208,27 @@ public sealed partial class MainPage : Page
             }
             SyncTheater();
         }
+
+        // A missing-file prompt is a player-area state: give it the theater surface so its
+        // Ladda ner / Strömma actions have a full-width home (the dock bar can't carry
+        // them). SyncTheater decides whether theater stays.
+        if (e.PropertyName is nameof(LibraryViewModel.ShowMissingPrompt)
+            && _libraryVm.ShowMissingPrompt
+            && _shell.IsLibrary
+            && !_shell.SettingsOpen)
+        {
+            _theaterMode = true;
+        }
+
+        // The dock reports queue/error state and the bar's faces — all code-driven (D1).
+        if (e.PropertyName is nameof(LibraryViewModel.IsQueueActive)
+            or nameof(LibraryViewModel.Error)
+            or nameof(LibraryViewModel.HasFailedItems)
+            or nameof(LibraryViewModel.PlayerCanSwitchKind)
+            or nameof(LibraryViewModel.IsPlayerVisible))
+        {
+            SyncDockState();
+        }
     }
 
     private void SyncModeViews()
@@ -200,7 +240,7 @@ public sealed partial class MainPage : Page
             _libraryView.Visibility = Visibility.Collapsed;
             _burnView.Visibility = Visibility.Collapsed;
             _settingsView.Visibility = Visibility.Visible;
-            SyncPlayerStage();
+            SyncPlayerDock();
             SyncTheater();
             SyncQueueDrawer();
             return;
@@ -223,110 +263,109 @@ public sealed partial class MainPage : Page
         _libraryView.Visibility = _shell.IsLibrary ? Visibility.Visible : Visibility.Collapsed;
         _burnView.Visibility = _shell.IsBurn ? Visibility.Visible : Visibility.Collapsed;
         _settingsView.Visibility = Visibility.Collapsed;
-        SyncPlayerStage();
+        SyncPlayerDock();
         SyncTheater();
         SyncQueueDrawer();
     }
 
-    // The player stage is the library mode's persistent right column: visible while
-    // library mode is active (and settings are closed), hidden in every other mode.
-    private void SyncPlayerStage()
+    // The player dock (queue/error InfoBars + player bar) is the library mode's
+    // persistent bottom band: visible while library mode is active (and settings are
+    // closed), hidden in every other mode.
+    private void SyncPlayerDock()
     {
-        _playerStage.Visibility = _shell.IsLibrary && !_shell.SettingsOpen
+        _playerDockHost.Visibility = _shell.IsLibrary && !_shell.SettingsOpen
             ? Visibility.Visible
             : Visibility.Collapsed;
+        SyncDockState();
     }
 
-    // Theater mode: the player stage becomes the main screen area (fills the content
-    // region) and the browse content collapses. Entered automatically when playback
-    // starts (PlaybackRequested) and by the stage's "Tillbaka till biblioteket" toggle;
-    // exited when the player is closed/deselected, when the user leaves library mode,
-    // or via the toggle. The stage is reparented between the content column and the
-    // stage column so the video always dominates while watching.
+    // Code-driven visibility for everything the dock reports (D1: markup visibility
+    // bindings on computed VM props never re-evaluate — the kind-switch defect was
+    // exactly this): the InfoBars, the bar's idle/now-playing faces, transport, kind
+    // switch and the theater expand button.
+    private void SyncDockState()
+    {
+        var libraryVisible = _shell.IsLibrary && !_shell.SettingsOpen;
+        _queueInfoBar.IsOpen = libraryVisible && _libraryVm.IsQueueActive;
+        _errorInfoBar.IsOpen = libraryVisible && !string.IsNullOrEmpty(_libraryVm.Error);
+        _errorRetryButton.Visibility = libraryVisible && _libraryVm.HasFailedItems
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        var loaded = _libraryVm.IsPlayerVisible || _libraryVm.ShowMissingPrompt;
+        _playerIdle.Visibility = loaded ? Visibility.Collapsed : Visibility.Visible;
+        _playerNowPlaying.Visibility = loaded ? Visibility.Visible : Visibility.Collapsed;
+        _playerTransport.Visibility = loaded ? Visibility.Visible : Visibility.Collapsed;
+        _playerControls.Visibility = loaded ? Visibility.Visible : Visibility.Collapsed;
+        _playerKindSwitch.Visibility = _libraryVm.PlayerCanSwitchKind && loaded
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        // The expand button offers theater while the bar is the only player surface;
+        // while theater is active the bar's "Tillbaka" toggle takes over.
+        if (_theaterExpandButton is not null)
+        {
+            _theaterExpandButton.Visibility =
+                loaded && !_theaterActive ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    // Theater mode: the video host (a permanent child of the content column) fills the
+    // content region and the mode views step aside; the player bar stays in the dock as
+    // the minimal transport. Entered automatically when playback starts
+    // (PlaybackRequested), by the bar's expand button, and for the missing-file prompt;
+    // exited via the "Tillbaka" toggle, the nav rail, leaving library mode / settings,
+    // or the player being cleared. G1 invariant (#86): every exit path restores the
+    // mode views — the inactive branch calls SyncModeViews exactly once per theater
+    // visit (re-entry safe: _theaterShown gates the nested call).
     private void SyncTheater()
     {
-        if (_contentColumn is null || _rootGrid is null)
-        {
-            return;
-        }
+        var active = _theaterMode && _shell.IsLibrary && !_shell.SettingsOpen
+            && (_libraryVm.IsPlayerVisible || _libraryVm.ShowMissingPrompt);
+        _theaterActive = active;
 
-        // Theater only makes sense while the library mode is active and something is loaded.
-        var active = _theaterMode && _shell.IsLibrary && !_shell.SettingsOpen && _libraryVm.IsPlayerVisible;
-
-        // The stage lives in root's column 2 (the dedicated stage column) by default.
-        // In theater mode it moves INTO the content column (viewHost, root's column 1) so
-        // it fills the whole content region. The mode views inside viewHost are collapsed
-        // (not viewHost itself — the stage is now a child of viewHost and must render).
-        // Reparenting between two parents requires Remove from the old parent first
-        // (a UIElement can only have one parent).
-        var inContentColumn = _contentColumn.Children.Contains(_playerStage);
-        if (active && !inContentColumn)
+        if (active)
         {
-            _rootGrid.Children.Remove(_playerStage);
-            _contentColumn.Children.Add(_playerStage);
-            _playerStage.Grid(row: 0, column: 0); // viewHost has no row/col defs; fill it
-            // Collapse the mode views so only the stage shows in the content region.
+            // The video host lives inside the content column (viewHost): reveal it and
+            // collapse the mode views so the video dominates the content region.
+            _playerVideoHost.Visibility = Visibility.Visible;
             _simpleView.Visibility = Visibility.Collapsed;
             _libraryView.Visibility = Visibility.Collapsed;
             _burnView.Visibility = Visibility.Collapsed;
             _settingsView.Visibility = Visibility.Collapsed;
-            // Collapse the dedicated stage column (root column 2) so the content column
-            // (root column 1, where the stage now lives) expands to fill the width — no
-            // empty 360px gap on the right.
-            if (_rootGrid.ColumnDefinitions.Count > 2)
-            {
-                _rootGrid.ColumnDefinitions[2].Width = new GridLength(0);
-            }
+            _theaterShown = true;
         }
-        else if (!active && inContentColumn)
+        else
         {
-            _contentColumn.Children.Remove(_playerStage);
-            _rootGrid.Children.Add(_playerStage);
-            _playerStage.Grid(row: 1, column: 2);
-            // Restore the dedicated stage column width.
-            if (_rootGrid.ColumnDefinitions.Count > 2)
+            _playerVideoHost.Visibility = Visibility.Collapsed;
+            if (_theaterShown)
             {
-                _rootGrid.ColumnDefinitions[2].Width = new GridLength(360);
+                _theaterShown = false;
+                // G1 (#86): restore the mode views exactly as SyncModeViews would set
+                // them for the current shell state.
+                SyncModeViews();
             }
-            // The mode views were collapsed when the stage moved into the content
-            // column; restore them exactly as SyncModeViews would set them for the
-            // current shell state. Exit paths that reach this branch directly
-            // (Tillbaka toggle, nav-rail exit, player cleared) never run
-            // SyncModeViews themselves, so without this the content region stays
-            // blank after leaving theater mode (#86). Re-entry is safe: the stage
-            // is already back in the stage column, so the nested SyncTheater()
-            // call finds nothing to reparent.
-            SyncModeViews();
         }
-
-        // The stage is visible in both layouts (it is the hero either way); the nav rail
-        // and title strip stay put.
-        _playerStage.Visibility = _shell.IsLibrary && !_shell.SettingsOpen
-            ? Visibility.Visible
-            : Visibility.Collapsed;
 
         // Flip the "Tillbaka" toggle: visible only while theater is active.
         if (_theaterToggleButton is not null)
         {
             _theaterToggleButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        SyncDockState();
     }
 
-    // Exits theater mode (used by the stage toggle + nav-rail Bibliotek + mode changes).
+    // Exits theater mode (used by the bar's "Tillbaka" toggle + nav-rail Bibliotek/Sök
+    // + mode changes). SyncTheater restores the mode views (G1 invariant).
     private void ExitTheater()
     {
         if (_theaterMode)
         {
             _theaterMode = false;
             SyncTheater();
-            ExitTheaterRequested?.Invoke();
         }
     }
-
-    // Raised when the user clicks the stage's "Tillbaka till biblioteket" toggle or the
-    // nav-rail Bibliotek item while theater is active. BuildPlayerStage subscribes to
-    // this to flip the toggle button's visibility (theater → browse).
-    public event Action? ExitTheaterRequested;
 
     // The queue drawer overlays the content column while the queue panel is open in
     // library mode (the VM auto-closes it when every job has finished).
@@ -422,7 +461,7 @@ public sealed partial class MainPage : Page
                             .Child(
                                 new FontIcon()
                                     .Glyph("\uE77C")
-                                    .FontSize(15)
+                                    .FontSize(16)
                                     .Foreground(ThemeResource.Get<Brush>("VpWarningBrush"))
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .VerticalAlignment(VerticalAlignment.Center)
@@ -430,18 +469,18 @@ public sealed partial class MainPage : Page
                         new StackPanel()
                             .Grid(column: 1)
                             .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(3)
+                            .Spacing(4)
                             .Children(
                                 new TextBlock()
                                     .Text("Ny version tillgänglig")
-                                    .FontSize(13)
+                                    .FontSize(14)
                                     .FontWeight(FontWeights.SemiBold),
                                 status
                             ),
                         new StackPanel()
                             .Grid(column: 2)
                             .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(6)
+                            .Spacing(8)
                             .Children(
                                 // Explicit user action — never auto-applied.
                                 new Button()
@@ -449,11 +488,11 @@ public sealed partial class MainPage : Page
                                     .Padding(new Thickness(10, 6, 10, 6))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => _settingsVm.UpdateAppCommand))
-                                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
                                     .Content(
                                         new StackPanel()
                                             .Orientation(Orientation.Horizontal)
-                                            .Spacing(6)
+                                            .Spacing(8)
                                             .Children(
                                                 new ProgressRing()
                                                     .Width(14)
@@ -462,7 +501,7 @@ public sealed partial class MainPage : Page
                                                     .Visibility(x => x.Binding(() => _settingsVm.AppBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
                                                 new TextBlock()
                                                     .Text(x => x.Binding(() => _settingsVm.AppBusy).Convert(b => b ? "Uppdaterar..." : "Uppdatera nu"))
-                                                    .FontSize(13)
+                                                    .FontSize(14)
                                                     .FontWeight(FontWeights.SemiBold)
                                             )
                                     ),
@@ -543,7 +582,7 @@ public sealed partial class MainPage : Page
                     {
                         Text = "Filen raderas från datorn och posten tas bort ur biblioteket. Det går inte att ångra.",
                         FontSize = 12,
-                        Foreground = BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray)),
+                        Foreground = BrushFromResource("VpTextSecondaryBrush", VpColors.SecondaryFallback),
                         TextWrapping = TextWrapping.Wrap
                     }
                 }
@@ -608,7 +647,7 @@ public sealed partial class MainPage : Page
         var noTracksState = new StackPanel()
             .VerticalAlignment(VerticalAlignment.Center)
             .HorizontalAlignment(HorizontalAlignment.Center)
-            .Spacing(10)
+            .Spacing(8)
             .Visibility(x => x.Binding(() => vm.HasTracks).Convert(has => has ? Visibility.Collapsed : Visibility.Visible))
             .Children(
                 new FontIcon().Glyph("\uE8D6").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
@@ -654,19 +693,19 @@ public sealed partial class MainPage : Page
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
                         new ColumnDefinition { Width = GridLength.Auto }
                     )
-                    .ColumnSpacing(10)
+                    .ColumnSpacing(8)
                     .VerticalAlignment(VerticalAlignment.Center)
                     .Children(
                         progressPhaseLive.Grid(column: 1),
                         progressRing.Grid(column: 0).VerticalAlignment(VerticalAlignment.Center),
                         new StackPanel()
                             .Grid(column: 1)
-                            .Spacing(2)
+                            .Spacing(4)
                             .VerticalAlignment(VerticalAlignment.Center)
                             .Children(
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.ProgressText))
-                                    .FontSize(13)
+                                    .FontSize(14)
                                     .FontWeight(FontWeights.SemiBold)
                                     .TextTrimming(TextTrimming.CharacterEllipsis),
                                 new TextBlock()
@@ -677,12 +716,12 @@ public sealed partial class MainPage : Page
                             ),
                         new StackPanel()
                             .Grid(column: 2)
-                            .Spacing(2)
+                            .Spacing(4)
                             .VerticalAlignment(VerticalAlignment.Center)
                             .Children(
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.ProgressPercent).Convert(p => $"{p:0}%"))
-                                    .FontSize(13)
+                                    .FontSize(14)
                                     .FontWeight(FontWeights.SemiBold)
                                     .HorizontalAlignment(HorizontalAlignment.Right),
                                 new TextBlock()
@@ -721,7 +760,7 @@ public sealed partial class MainPage : Page
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
                         new ColumnDefinition { Width = GridLength.Auto }
                     )
-                    .ColumnSpacing(10)
+                    .ColumnSpacing(8)
                     .VerticalAlignment(VerticalAlignment.Center)
                     .Children(
                         new FontIcon()
@@ -734,7 +773,7 @@ public sealed partial class MainPage : Page
                             .VerticalAlignment(VerticalAlignment.Center),
                         new StackPanel()
                             .Grid(column: 1)
-                            .Spacing(2)
+                            .Spacing(4)
                             .VerticalAlignment(VerticalAlignment.Center)
                             .Children(
                                 // Assertive live region (#55): the outcome (done/failed) must
@@ -753,7 +792,7 @@ public sealed partial class MainPage : Page
                             .CornerRadius(new CornerRadius(6))
                             .Command(x => x.Binding(() => vm.ResetCommand))
                             .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                                     .Children(
                                         new FontIcon().Glyph("\uE72C").FontSize(12),
                                         new TextBlock().Text("Nya valet").FontSize(12).FontWeight(FontWeights.SemiBold)
@@ -774,7 +813,7 @@ public sealed partial class MainPage : Page
                 new RowDefinition { Height = GridLength.Auto },   // Action row
                 new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // List
             )
-            .RowSpacing(10)
+            .RowSpacing(8)
             .Children(
                 // Header
                 new StackPanel()
@@ -795,7 +834,7 @@ public sealed partial class MainPage : Page
                     .Children(
                         new TextBlock()
                             .Text("Brännare")
-                            .FontSize(13)
+                            .FontSize(14)
                             .FontWeight(FontWeights.SemiBold)
                             .VerticalAlignment(VerticalAlignment.Center),
                         driveCombo,
@@ -822,7 +861,7 @@ public sealed partial class MainPage : Page
                         new TextBlock()
                             .Grid(column: 0)
                             .Text("Skivan")
-                            .FontSize(13)
+                            .FontSize(14)
                             .FontWeight(FontWeights.SemiBold)
                             .VerticalAlignment(VerticalAlignment.Center),
                         new TextBox()
@@ -830,7 +869,7 @@ public sealed partial class MainPage : Page
                             .Text(x => x.Binding(() => vm.DiscName).TwoWay().UpdateSourceTrigger(UpdateSourceTrigger.PropertyChanged))
                             .PlaceholderText("MIN CD")
                             .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                            .FontSize(13)
+                            .FontSize(14)
                             .Padding(new Thickness(10, 8, 10, 8))
                             .CornerRadius(new CornerRadius(6))
                     ),
@@ -858,7 +897,7 @@ public sealed partial class MainPage : Page
                         new StackPanel()
                             .Grid(column: 1)
                             .Orientation(Orientation.Horizontal)
-                            .Spacing(6)
+                            .Spacing(8)
                             .Children(
                                 new Button()
                                     .MinHeight(32) // target size: compact tier (a11y #54)
@@ -880,13 +919,13 @@ public sealed partial class MainPage : Page
                                     ),
                                 new Button()
                                     .MinHeight(48) // target size: primary tier — the burn CTA (a11y #54)
-                                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
                                     .Padding(new Thickness(14, 7, 14, 7))
                                     .CornerRadius(new CornerRadius(6))
                                     .Command(x => x.Binding(() => vm.BurnCommand))
                                     .Content(
-                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
-                                            .Children(new FontIcon().Glyph("\uE8D6").FontSize(13), new TextBlock().Text("Bränn").FontSize(13).FontWeight(FontWeights.SemiBold))
+                                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
+                                            .Children(new FontIcon().Glyph("\uE8D6").FontSize(14), new TextBlock().Text("Bränn").FontSize(14).FontWeight(FontWeights.SemiBold))
                                     ),
                                 new Button()
                                     .MinHeight(32) // target size: compact tier (a11y #54)
@@ -927,7 +966,7 @@ public sealed partial class MainPage : Page
                             .HorizontalAlignment(HorizontalAlignment.Center)
                             .VerticalAlignment(VerticalAlignment.Top)
                             .Padding(new Thickness(0, 24, 0, 24))
-                            .RowSpacing(14)
+                            .RowSpacing(12)
                             .RowDefinitions(
                                 new RowDefinition { Height = GridLength.Auto }, // Missing Tools Card
                                 new RowDefinition { Height = GridLength.Auto }, // Error Card
@@ -1022,7 +1061,7 @@ public sealed partial class MainPage : Page
         searchBox = new TextBox()
             .MinHeight(48) // target size: primary tier, matches the Sök button (a11y #54)
             .PlaceholderText("Sök på YouTube...")
-            .FontSize(13)
+            .FontSize(14)
             .Padding(new Thickness(12, 9, 12, 9))
             .CornerRadius(new CornerRadius(8))
             .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b));
@@ -1052,7 +1091,7 @@ public sealed partial class MainPage : Page
                 new ColumnDefinition { Width = GridLength.Auto },                     // Format (MP3/MP4)
                 new ColumnDefinition { Width = GridLength.Auto }                      // Klistra in
             )
-            .ColumnSpacing(6)
+            .ColumnSpacing(8)
             .Children(
                 searchBox.Grid(column: 0),
 
@@ -1061,15 +1100,15 @@ public sealed partial class MainPage : Page
                     .Grid(column: 1)
                     .MinHeight(48) // target size: primary tier (a11y #54)
                     .AccessKey("s")
-                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
                     .Padding(new Thickness(12, 9, 12, 9))
                     .CornerRadius(new CornerRadius(8))
                     .Command(x => x.Binding(() => vm.ExecuteSearchCommand))
                     .Content(
-                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                             .Children(
-                                new FontIcon().Glyph(x => x.Binding(() => vm.IsUrlInput).Convert(url => url ? "\uE896" : "\uE721")).FontSize(13),
-                                new TextBlock().Text(x => x.Binding(() => vm.IsUrlInput).Convert(url => url ? "Ladda ner" : "Sök")).FontSize(13).FontWeight(FontWeights.SemiBold)
+                                new FontIcon().Glyph(x => x.Binding(() => vm.IsUrlInput).Convert(url => url ? "\uE896" : "\uE721")).FontSize(14),
+                                new TextBlock().Text(x => x.Binding(() => vm.IsUrlInput).Convert(url => url ? "Ladda ner" : "Sök")).FontSize(14).FontWeight(FontWeights.SemiBold)
                             )
                     ),
 
@@ -1077,7 +1116,7 @@ public sealed partial class MainPage : Page
                 // it is not confused with the per-item MP3/MP4 buttons on the selected-item bar.
                 new StackPanel()
                     .Grid(column: 2)
-                    .Spacing(2)
+                    .Spacing(4)
                     .VerticalAlignment(VerticalAlignment.Center)
                     .Children(
                         new TextBlock()
@@ -1093,9 +1132,9 @@ public sealed partial class MainPage : Page
                                 .CornerRadius(new CornerRadius(8))
                                 .Command(new RelayCommand(() => { vm.Kind = vm.Kind == MediaKind.Audio ? MediaKind.Video : MediaKind.Audio; return Task.CompletedTask; }))
                                 .Content(
-                                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                                         .Children(
-                                            new FontIcon().Glyph(x => x.Binding(() => vm.Kind).Convert(k => k == MediaKind.Audio ? "\uE8D6" : "\uE714")).FontSize(13),
+                                            new FontIcon().Glyph(x => x.Binding(() => vm.Kind).Convert(k => k == MediaKind.Audio ? "\uE8D6" : "\uE714")).FontSize(14),
                                             new TextBlock().Text(x => x.Binding(() => vm.Kind).Convert(k => k == MediaKind.Audio ? "MP3" : "MP4")).FontSize(12).FontWeight(FontWeights.SemiBold)
                                         )
                                 ),
@@ -1111,9 +1150,9 @@ public sealed partial class MainPage : Page
                     .CornerRadius(new CornerRadius(8))
                     .Command(x => x.Binding(() => vm.PasteCommand))
                     .Content(
-                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                             .Children(
-                                new FontIcon().Glyph("\uE77F").FontSize(13),
+                                new FontIcon().Glyph("\uE77F").FontSize(14),
                                 new TextBlock().Text("Klistra in").FontSize(12).FontWeight(FontWeights.Medium)
                             )
                     )
@@ -1139,7 +1178,7 @@ public sealed partial class MainPage : Page
             .Visibility(x => x.Binding(() => vm.IsSearchActive).Convert(a => a ? Visibility.Visible : Visibility.Collapsed))
             .Children(
                 new StackPanel()
-                    .Spacing(2)
+                    .Spacing(4)
                     .Children(
                         new TextBlock().Text("YouTube-sökning").FontSize(16).FontWeight(FontWeights.Bold),
                         new TextBlock().Text("Sök och spara direkt till ditt bibliotek").FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
@@ -1168,7 +1207,7 @@ public sealed partial class MainPage : Page
         };
 
         var localSection = new StackPanel()
-            .Spacing(6)
+            .Spacing(8)
             .Visibility(x => x.Binding(() => vm.ShowLocalSearch).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
             .Children(
                 new TextBlock()
@@ -1211,11 +1250,11 @@ public sealed partial class MainPage : Page
         var loadingRing = new StackPanel()
             .VerticalAlignment(VerticalAlignment.Center)
             .HorizontalAlignment(HorizontalAlignment.Center)
-            .Spacing(10)
+            .Spacing(8)
             .Visibility(x => x.Binding(() => vm.IsSearching).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
             .Children(
                 new ProgressRing().Width(32).Height(32).IsActive(true),
-                new TextBlock().Text("Söker på YouTube...").FontSize(13).FontWeight(FontWeights.Medium)
+                new TextBlock().Text("Söker på YouTube...").FontSize(14).FontWeight(FontWeights.Medium)
             );
 
         var noResults = new StackPanel()
@@ -1243,7 +1282,7 @@ public sealed partial class MainPage : Page
                 new RowDefinition { Height = GridLength.Auto },
                 new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }
             )
-            .RowSpacing(10)
+            .RowSpacing(8)
             .Children(
                 localSection.Grid(row: 0),
                 youtubeArea.Grid(row: 1)
@@ -1292,7 +1331,7 @@ public sealed partial class MainPage : Page
                 thumbnail.Grid(column: 0),
                 new StackPanel()
                     .Grid(column: 1)
-                    .Spacing(6)
+                    .Spacing(8)
                     .Children(
                         new TextBlock()
                             .Text("VIDEO")
@@ -1311,7 +1350,7 @@ public sealed partial class MainPage : Page
                             .Visibility(x => x.Binding(() => vm.SelectedSearchResult).Convert(r => !string.IsNullOrEmpty(r?.DetailText) ? Visibility.Visible : Visibility.Collapsed)),
                         new StackPanel()
                             .Orientation(Orientation.Horizontal)
-                            .Spacing(6)
+                            .Spacing(8)
                             .Children(
                                 new Border()
                                     .CornerRadius(new CornerRadius(6))
@@ -1339,15 +1378,15 @@ public sealed partial class MainPage : Page
 
         var playButton = new Button()
             .MinHeight(48) // target size: primary tier — the media page CTA (a11y #54)
-            .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+            .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(8))
             .Command(x => x.Binding(() => vm.PlaySearchResultCommand))
             .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                     .Children(
-                        new FontIcon().Glyph("\uE768").FontSize(13),
-                        new TextBlock().Text("Spela").FontSize(13).FontWeight(FontWeights.SemiBold)
+                        new FontIcon().Glyph("\uE768").FontSize(14),
+                        new TextBlock().Text("Spela").FontSize(14).FontWeight(FontWeights.SemiBold)
                     )
             );
 
@@ -1357,10 +1396,10 @@ public sealed partial class MainPage : Page
             .CornerRadius(new CornerRadius(8))
             .Command(x => x.Binding(() => vm.StreamSearchResultCommand))
             .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                     .Children(
-                        new FontIcon().Glyph("\uE774").FontSize(13),
-                        new TextBlock().Text("Strömma").FontSize(13).FontWeight(FontWeights.SemiBold)
+                        new FontIcon().Glyph("\uE774").FontSize(14),
+                        new TextBlock().Text("Strömma").FontSize(14).FontWeight(FontWeights.SemiBold)
                     )
             );
 #if !WINDOWS
@@ -1373,10 +1412,10 @@ public sealed partial class MainPage : Page
             .CornerRadius(new CornerRadius(8))
             .Command(x => x.Binding(() => vm.DownloadSearchResultAudioCommand))
             .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                     .Children(
-                        new FontIcon().Glyph("\uE8D6").FontSize(13),
-                        new TextBlock().Text("Ladda ner ljud").FontSize(13).FontWeight(FontWeights.SemiBold)
+                        new FontIcon().Glyph("\uE8D6").FontSize(14),
+                        new TextBlock().Text("Ladda ner ljud").FontSize(14).FontWeight(FontWeights.SemiBold)
                     )
             );
 
@@ -1388,10 +1427,10 @@ public sealed partial class MainPage : Page
             .Visibility(x => x.Binding(() => vm.SelectedSearchResult)
                 .Convert(r => (r?.HasVideo ?? true) ? Visibility.Visible : Visibility.Collapsed))
             .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                     .Children(
-                        new FontIcon().Glyph("\uE714").FontSize(13),
-                        new TextBlock().Text("Ladda ner video").FontSize(13).FontWeight(FontWeights.SemiBold)
+                        new FontIcon().Glyph("\uE714").FontSize(14),
+                        new TextBlock().Text("Ladda ner video").FontSize(14).FontWeight(FontWeights.SemiBold)
                     )
             );
 
@@ -1414,7 +1453,7 @@ public sealed partial class MainPage : Page
                     .HorizontalScrollBarVisibility(ScrollBarVisibility.Disabled)
                     .Content(
                         new StackPanel()
-                            .Spacing(10)
+                            .Spacing(8)
                             .Children(
                                 header,
                                 new TextBlock()
@@ -1424,7 +1463,7 @@ public sealed partial class MainPage : Page
                                     .TextWrapping(TextWrapping.Wrap),
                                 actions,
                                 new StackPanel()
-                                    .Spacing(6)
+                                    .Spacing(8)
                                     .HorizontalAlignment(HorizontalAlignment.Left)
                                     .Visibility(x => x.Binding(() => vm.IsSearchingDetail).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
                                     .Children(
@@ -1443,7 +1482,7 @@ public sealed partial class MainPage : Page
                                 // Description last: the long, scrollable content.
                                 new TextBlock()
                                     .Text(x => x.Binding(() => vm.SelectedSearchResult).Convert(r => r?.Description ?? string.Empty))
-                                    .FontSize(13)
+                                    .FontSize(14)
                                     .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                     .TextWrapping(TextWrapping.Wrap)
                                     .Visibility(x => x.Binding(() => vm.SelectedSearchResult).Convert(r => !string.IsNullOrEmpty(r?.Description) ? Visibility.Visible : Visibility.Collapsed))
@@ -1478,22 +1517,22 @@ public sealed partial class MainPage : Page
         Button SectionChip(string glyph, string label, LibrarySidebarSection section, Func<string>? countFunc)
         {
             var chip = new Button()
-                .MinHeight(36) // target size: compact tier (a11y #54)
+                .MinHeight(32) // target size: compact tier (a11y #54)
                 .Padding(new Thickness(10, 6, 10, 6))
                 .CornerRadius(new CornerRadius(8))
                 .Command(new RelayCommand(() => { vm.ActiveSection = section; return Task.CompletedTask; }))
                 .Background(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == section
-                    ? BrushFromResource("VpAccentBgBrush", new SolidColorBrush(ColorHelper.FromArgb(34, 92, 200, 255)))
+                    ? BrushFromResource("VpAccentBgBrush", VpColors.AccentTint(0x22))
                     : BrushFromResource("VpSurfaceAltBrush", new SolidColorBrush(Colors.Transparent))))
                 .BorderBrush(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == section
                     ? BrushFromResource("VpAccentBorderBrush", new SolidColorBrush(Colors.Transparent))
                     : BrushFromResource("VpSurfaceStrokeBrush", new SolidColorBrush(Colors.Transparent))))
                 .BorderThickness(new Thickness(1))
                 .Content(
-                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                         .VerticalAlignment(VerticalAlignment.Center)
                         .Children(
-                            new FontIcon().Glyph(glyph).FontSize(13).VerticalAlignment(VerticalAlignment.Center),
+                            new FontIcon().Glyph(glyph).FontSize(14).VerticalAlignment(VerticalAlignment.Center),
                             new TextBlock().Text(label).FontSize(12).FontWeight(FontWeights.SemiBold).VerticalAlignment(VerticalAlignment.Center)
                         )
                 );
@@ -1505,13 +1544,13 @@ public sealed partial class MainPage : Page
                         new ColumnDefinition { Width = GridLength.Auto },
                         new ColumnDefinition { Width = GridLength.Auto }
                     )
-                    .ColumnSpacing(6)
+                    .ColumnSpacing(8)
                     .Children(
-                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                             .VerticalAlignment(VerticalAlignment.Center)
                             .Grid(column: 0)
                             .Children(
-                                new FontIcon().Glyph(glyph).FontSize(13).VerticalAlignment(VerticalAlignment.Center),
+                                new FontIcon().Glyph(glyph).FontSize(14).VerticalAlignment(VerticalAlignment.Center),
                                 new TextBlock().Text(label).FontSize(12).FontWeight(FontWeights.SemiBold).VerticalAlignment(VerticalAlignment.Center)
                             ),
                         new Border()
@@ -1549,7 +1588,7 @@ public sealed partial class MainPage : Page
             .Content(
                 new StackPanel()
                     .Orientation(Orientation.Horizontal)
-                    .Spacing(6)
+                    .Spacing(8)
                     .VerticalAlignment(VerticalAlignment.Center)
                     .Children(
                         SectionChip("\uE8B7", "Alla filer", LibrarySidebarSection.AllMedia, () => vm.TotalCount.ToString()),
@@ -1576,7 +1615,7 @@ public sealed partial class MainPage : Page
             .Child(
                 new StackPanel()
                     .Orientation(Orientation.Horizontal)
-                    .Spacing(6)
+                    .Spacing(8)
                     .VerticalAlignment(VerticalAlignment.Center)
                     .Children(
                         new FontIcon().Glyph("\uED25").FontSize(12).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")).VerticalAlignment(VerticalAlignment.Center),
@@ -1589,7 +1628,7 @@ public sealed partial class MainPage : Page
                             .VerticalAlignment(VerticalAlignment.Center),
                         WithTip(
                             new Button()
-                                .MinHeight(28) // target size: compact tier (a11y #54)
+                                .MinHeight(32) // target size: compact tier (a11y #54)
                                 .Padding(new Thickness(6, 2, 6, 2))
                                 .CornerRadius(new CornerRadius(4))
                                 .Command(x => x.Binding(() => vm.BrowseCommand))
@@ -1597,7 +1636,7 @@ public sealed partial class MainPage : Page
                             "Byt biblioteksmapp"),
                         WithTip(
                             new Button()
-                                .MinHeight(28) // target size: compact tier (a11y #54)
+                                .MinHeight(32) // target size: compact tier (a11y #54)
                                 .MinWidth(28)
                                 .Padding(new Thickness(6, 2, 6, 2))
                                 .CornerRadius(new CornerRadius(4))
@@ -1606,7 +1645,7 @@ public sealed partial class MainPage : Page
                             "Öppna mapp"),
                         WithTip(
                             new Button()
-                                .MinHeight(28) // target size: compact tier (a11y #54)
+                                .MinHeight(32) // target size: compact tier (a11y #54)
                                 .MinWidth(28)
                                 .Padding(new Thickness(6, 2, 6, 2))
                                 .CornerRadius(new CornerRadius(4))
@@ -1647,15 +1686,15 @@ public sealed partial class MainPage : Page
                         // Retry failed (failed section only)
                         new Button()
                             .Grid(column: 1)
-                            .MinHeight(36) // target size: compact tier (a11y #54)
-                            .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                            .MinHeight(32) // target size: compact tier (a11y #54)
+                            .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
                             .Padding(new Thickness(10, 6, 10, 6))
                             .CornerRadius(new CornerRadius(6))
                             .VerticalAlignment(VerticalAlignment.Center)
                             .Visibility(x => x.Binding(() => vm.IsFailedActive).Convert(f => f ? Visibility.Visible : Visibility.Collapsed))
                             .Command(x => x.Binding(() => vm.RetryFailedCommand))
                             .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                                     .Children(
                                         new FontIcon().Glyph("\uE72C").FontSize(12),
                                         new TextBlock().Text("Försök igen").FontSize(12).FontWeight(FontWeights.SemiBold)
@@ -1700,15 +1739,15 @@ public sealed partial class MainPage : Page
         // Search CTA (hidden in the failed section, which offers a retry instead)
         var emptySearchCta = new Button()
             .MinHeight(48) // target size: primary tier — empty-state CTA (a11y #54)
-            .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+            .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
             .HorizontalAlignment(HorizontalAlignment.Center)
             .Visibility(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == LibrarySidebarSection.FailedOnly ? Visibility.Collapsed : Visibility.Visible))
             .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                     .Children(
-                        new FontIcon().Glyph("\uE721").FontSize(13),
+                        new FontIcon().Glyph("\uE721").FontSize(14),
                         new TextBlock().Text("Öppna YouTube-sökning").FontSize(12).FontWeight(FontWeights.SemiBold)
                     )
             )
@@ -1717,16 +1756,16 @@ public sealed partial class MainPage : Page
         // Retry CTA (failed section only)
         var emptyRetryCta = new Button()
             .MinHeight(48) // target size: primary tier — empty-state CTA (a11y #54)
-            .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+            .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
             .HorizontalAlignment(HorizontalAlignment.Center)
             .Visibility(x => x.Binding(() => vm.ActiveSection).Convert(sec => sec == LibrarySidebarSection.FailedOnly ? Visibility.Visible : Visibility.Collapsed))
             .Command(x => x.Binding(() => vm.RetryFailedCommand))
             .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                     .Children(
-                        new FontIcon().Glyph("\uE72C").FontSize(13),
+                        new FontIcon().Glyph("\uE72C").FontSize(14),
                         new TextBlock().Text("Försök igen").FontSize(12).FontWeight(FontWeights.SemiBold)
                     )
             );
@@ -1759,15 +1798,15 @@ public sealed partial class MainPage : Page
                     .FontSize(12)
                     .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new Button()
-                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
                     .Padding(new Thickness(14, 9, 14, 9))
                     .CornerRadius(new CornerRadius(6))
                     .HorizontalAlignment(HorizontalAlignment.Center)
                     .Command(x => x.Binding(() => vm.BrowseCommand))
                     .Content(
-                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                        new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                             .Children(
-                                new FontIcon().Glyph("\uED25").FontSize(13),
+                                new FontIcon().Glyph("\uED25").FontSize(14),
                                 new TextBlock().Text("Välj mapp").FontSize(12).FontWeight(FontWeights.SemiBold)
                             )
                     )
@@ -1803,7 +1842,7 @@ public sealed partial class MainPage : Page
             .Child(
                 new StackPanel()
                     .Orientation(Orientation.Horizontal)
-                    .Spacing(10)
+                    .Spacing(8)
                     .Children(
                         new FontIcon()
                             .Glyph("\uE783")
@@ -1846,7 +1885,7 @@ public sealed partial class MainPage : Page
                             .Spacing(8)
                             .VerticalAlignment(VerticalAlignment.Center)
                             .Children(
-                                new FontIcon().Glyph("\uE783").FontSize(13).Foreground(ThemeResource.Get<Brush>("VpErrorBrush")),
+                                new FontIcon().Glyph("\uE783").FontSize(14).Foreground(ThemeResource.Get<Brush>("VpErrorBrush")),
                                 // Assertive live region (#55): a download failure is a
                                 // failure surface — announced immediately.
                                 errorText
@@ -1909,7 +1948,7 @@ public sealed partial class MainPage : Page
                         new RowDefinition { Height = GridLength.Auto },
                         new RowDefinition { Height = GridLength.Auto }
                     )
-                    .RowSpacing(6)
+                    .RowSpacing(8)
                     .Children(
                         new Grid()
                             .Grid(row: 0)
@@ -1933,7 +1972,7 @@ public sealed partial class MainPage : Page
                                 new StackPanel()
                                     .Grid(column: 1)
                                     .Orientation(Orientation.Horizontal)
-                                    .Spacing(6)
+                                    .Spacing(8)
                                     .Children(
                                         // Queue badge (Kö N) — visible when more jobs are queued
                                         new Border()
@@ -2002,7 +2041,10 @@ public sealed partial class MainPage : Page
             .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1, 1, 0, 1))
             .Padding(new Thickness(12, 10, 12, 10))
-            .HorizontalAlignment(HorizontalAlignment.Stretch)
+            // Fixed-width, right-anchored pane (Gestalt common region): the drawer is a
+            // pane over the content column, not a full-width sheet that covers the list.
+            .HorizontalAlignment(HorizontalAlignment.Right)
+            .Width(400)
             .VerticalAlignment(VerticalAlignment.Stretch)
             .Child(
                 new Grid()
@@ -2019,14 +2061,14 @@ public sealed partial class MainPage : Page
                                 new StackPanel()
                                     .Grid(row: 0)
                                     .Orientation(Orientation.Horizontal)
-                                    .Spacing(6)
+                                    .Spacing(8)
                                     .Children(
                                         new FontIcon()
                                             .Glyph("\uE9D2")
                                             .FontSize(14),
                                         new TextBlock()
                                             .Text("Laddningskön")
-                                            .FontSize(13)
+                                            .FontSize(14)
                                             .FontWeight(FontWeights.SemiBold),
                                         new TextBlock()
                                             .Text(x => x.Binding(() => vm.QueueCountText))
@@ -2037,7 +2079,7 @@ public sealed partial class MainPage : Page
                                     .Grid(row: 0)
                                     .HorizontalAlignment(HorizontalAlignment.Right)
                                     .Orientation(Orientation.Horizontal)
-                                    .Spacing(6)
+                                    .Spacing(8)
                                     .Children(
                                         new Button()
                                             .MinHeight(32) // target size: compact tier (a11y #54)
@@ -2155,7 +2197,7 @@ public sealed partial class MainPage : Page
                 .Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
             .Child(
                 new StackPanel()
-                    .Spacing(6)
+                    .Spacing(8)
                     .Children(
                         // Log panel header with an explicit close (deselect) affordance —
                         // before this the only way to hide the panel was clearing the queue.
@@ -2184,152 +2226,31 @@ public sealed partial class MainPage : Page
 
 
     /// <summary>
-    /// Studio Black player stage: the persistent right column of the library mode.
-    /// The video is the hero — a full-width MediaPlayerElement fills the top, with a
-    /// custom transport bar (play/pause, seek slider, volume), the MP3/MP4 kind switch,
-    /// pop-out/close, the selected-item action block and the queue mini-card below.
-    /// The four overlay states (missing file, buffering, stream error, rest state) and
-    /// the pop-out pause contract are preserved from the old dock.
+    /// Builds the persistent player — the core of the media-app redesign:
+    ///  - the video host: MediaPlayerElement + the four overlay states. It lives inside
+    ///    the content column and is revealed by theater mode (SyncTheater); theater
+    ///    stays the primary player.
+    ///  - the player bar: a Spotify-style persistent bottom band (thumbnail, title/meta,
+    ///    transport, seek, kind switch, theater/pop-out/close) in the dock row.
+    ///  - the dock band: queue + error InfoBars above the bar (the old status band).
+    /// All dynamic visibility is code-driven (SyncPlayerVisibility / SyncDockState /
+    /// SyncTheater): markup visibility bindings on computed VM props never re-evaluate
+    /// (D1 lesson) — which also retires the kind-switch markup binding defect.
     /// </summary>
-    private Border BuildPlayerStage(LibraryViewModel vm, Action exitTheater)
+    private void BuildPlayer(LibraryViewModel vm, Action exitTheater)
     {
-        // ── Header: title + source badge + kind switch + pop-out/close ──────────
-        var closeButton = new Button()
-            .MinHeight(32) // target size: compact tier (a11y #54)
-            .MinWidth(32)
-            .Padding(new Thickness(8, 6, 8, 6))
-            .CornerRadius(new CornerRadius(4))
-            .Command(x => x.Binding(() => vm.ClosePlayerCommand))
-            .Content(
-                new FontIcon().Glyph("\uE711").FontSize(12)
-            );
-        WithTip(closeButton, "Stäng avspelaren");
-#if WINDOWS
-        var popOutButton = new Button()
-            .MinHeight(32) // target size: compact tier (a11y #54)
-            .MinWidth(32)
-            .Padding(new Thickness(8, 6, 8, 6))
-            .CornerRadius(new CornerRadius(4))
-            .Margin(new Thickness(0, 0, 4, 0))
-            .Command(x => x.Binding(() => vm.PopOutPlayerCommand))
-            .Content(
-                new FontIcon().Glyph("\uE835").FontSize(12)
-            );
-        WithTip(popOutButton, "Öppna i eget fönster");
-#endif
-
-        // Theater toggle: "Tillbaka till biblioteket" — exits theater mode so the user
-        // can browse again. Visible only while theater is active (flipped by SyncTheater
-        // via the captured action passed to BuildPlayerStage). MinHeight 32 = compact tier.
-        var theaterToggleButton = new Button()
-            .MinHeight(32)
-            .MinWidth(32)
-            .Padding(new Thickness(8, 6, 8, 6))
-            .CornerRadius(new CornerRadius(4))
-            .Command(new RelayCommand(() => { exitTheater(); return Task.CompletedTask; }))
-            .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                    .Children(
-                        new FontIcon().Glyph("\uE8A0").FontSize(12), // Back button glyph
-                        new TextBlock().Text("Tillbaka").FontSize(12)
-                    )
-            )
-            .Visibility(Visibility.Collapsed); // Flipped by SyncTheater via _theaterToggleButton field
-        WithTip(theaterToggleButton, "Tillbaka till biblioteket");
-        _theaterToggleButton = theaterToggleButton;
-
-#if WINDOWS
-        var headerButtons = new StackPanel()
-            .Orientation(Orientation.Horizontal)
-            .Spacing(4)
-            .Children(theaterToggleButton, popOutButton, closeButton);
-#else
-        var headerButtons = new StackPanel()
-            .Orientation(Orientation.Horizontal)
-            .Spacing(4)
-            .Children(theaterToggleButton, closeButton);
-#endif
-
-        // Theater toggle visibility: shown when PlaybackRequested fires (theater enters),
-        // hidden when exitTheater is invoked (theater exits). Both are wired above via the
-        // exitTheater callback and the PlaybackRequested subscription.
-
-        var kindSwitch = new StackPanel()
-            .Orientation(Orientation.Horizontal)
-            .Spacing(4)
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Margin(new Thickness(0, 0, 8, 0))
-            .Visibility(x => x.Binding(() => vm.PlayerCanSwitchKind).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
-            .Children(
-                BuildPlayerKindButton(vm, MediaKind.Audio),
-                BuildPlayerKindButton(vm, MediaKind.Video)
-            );
-
-        var sourceBadge = new Border()
-            .Padding(new Thickness(6, 2, 6, 2))
-            .CornerRadius(new CornerRadius(4))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Child(
-                new TextBlock()
-                    .Text(x => x.Binding(() => vm.PlayerSourceLabel))
-                    .FontSize(12)
-                    .FontWeight(FontWeights.SemiBold)
-                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-            );
-
-        var titleStack = new StackPanel()
-            .Spacing(2)
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Children(
-                new StackPanel()
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(8)
-                    .Children(
-                        new FontIcon()
-                            .Glyph("\uE768")
-                            .FontSize(13)
-                            .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
-                            .VerticalAlignment(VerticalAlignment.Center),
-                        new TextBlock()
-                            .Text(x => x.Binding(() => vm.PlayerTitle).Convert(t => string.IsNullOrEmpty(t) ? "Spelar" : t))
-                            .FontSize(14)
-                            .FontWeight(FontWeights.SemiBold)
-                            .TextTrimming(TextTrimming.CharacterEllipsis)
-                            .VerticalAlignment(VerticalAlignment.Center),
-                        sourceBadge
-                    ),
-                new TextBlock()
-                    .Text(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => s ?? string.Empty))
-                    .FontSize(12)
-                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                    .TextTrimming(TextTrimming.CharacterEllipsis)
-                    .Visibility(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
-            );
-
-        var header = new Grid()
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto }
-            )
-            .ColumnSpacing(8)
-            .Children(
-                titleStack.Grid(column: 0),
-                kindSwitch.Grid(column: 1),
-                headerButtons.Grid(column: 2)
-            );
-
-        // ── Video surface + overlays ─────────────────────────────────────────────
-        // MediaPlayerElement is WinUI-only (the Skia target has no media playback),
-        // so the player element AND its transport wiring stay inside #if WINDOWS;
-        // the transport bar below is Windows-only too (see the #if WINDOWS guard
-        // around it). On non-Windows the stage shows the "not supported" note.
+        // ── Video host: surface + overlays (the theater stage) ───────────────────
+        _playerVideoHost = new Grid();
+        // The video host and the dock live outside every mode view, so their vm.* bindings
+        // resolve against THIS DataContext — without it every binding in the player
+        // silently dead-ends (the old stage column never set one: its title / source
+        // badge / stream-status bindings rendered empty in the baseline screenshots).
+        _playerVideoHost.DataContext(vm);
 #if WINDOWS
         var dockedPlayer = new MediaPlayerElement()
             .Stretch(Stretch.Uniform)
             .Background(new SolidColorBrush(Colors.Black))
-            // Visibility driven by SyncStageVisibility (code) — the markup binding never
+            // Visibility driven by SyncPlayerVisibility (code) — the markup binding never
             // re-evaluated (E2E defect: player surface stayed visible under overlays).
             .Visibility(Visibility.Collapsed)
             .AutoPlay(false)
@@ -2399,15 +2320,15 @@ public sealed partial class MainPage : Page
         // stream is loading/playing (the user chose Strömma instead of downloading).
         var downloadMissingButton = new Button()
             .MinHeight(40) // target size: default tier (a11y #54)
-            .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+            .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
             .Padding(new Thickness(14, 9, 14, 9))
             .CornerRadius(new CornerRadius(6))
             .Command(x => x.Binding(() => vm.DownloadSelectedCommand))
             .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                     .Children(
-                        new FontIcon().Glyph("\uE896").FontSize(13),
-                        new TextBlock().Text("Ladda ner").FontSize(13).FontWeight(FontWeights.SemiBold)
+                        new FontIcon().Glyph("\uE896").FontSize(14),
+                        new TextBlock().Text("Ladda ner").FontSize(14).FontWeight(FontWeights.SemiBold)
                     )
             );
 
@@ -2417,10 +2338,10 @@ public sealed partial class MainPage : Page
             .CornerRadius(new CornerRadius(6))
             .Command(x => x.Binding(() => vm.StreamSelectedCommand))
             .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(6)
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(8)
                     .Children(
-                        new FontIcon().Glyph("\uE774").FontSize(13),
-                        new TextBlock().Text("Strömma").FontSize(13).FontWeight(FontWeights.SemiBold)
+                        new FontIcon().Glyph("\uE774").FontSize(14),
+                        new TextBlock().Text("Strömma").FontSize(14).FontWeight(FontWeights.SemiBold)
                     )
             );
 #if !WINDOWS
@@ -2428,12 +2349,12 @@ public sealed partial class MainPage : Page
 #endif
 
         var missingPrompt = new StackPanel()
-            .Spacing(10)
+            .Spacing(8)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            // Visibility is driven by SyncStageVisibility (code), not a markup binding: the
-            // C#-Markup Visibility binding never re-evaluated for these computed VM props,
-            // so every overlay rendered on top of each other (E2E defect).
+            // Visibility is driven by SyncPlayerVisibility (code), not a markup binding:
+            // the C#-Markup Visibility binding never re-evaluated for these computed VM
+            // props, so every overlay rendered on top of each other (E2E defect D1).
             .Visibility(Visibility.Collapsed)
             .Children(
                 new FontIcon().Glyph("\uE895").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
@@ -2486,19 +2407,6 @@ public sealed partial class MainPage : Page
                     .Content(new TextBlock().Text("Försök igen").FontSize(12))
             );
 
-        // Rest state: nothing loaded — never a bare panel.
-        var restState = new StackPanel()
-            .Spacing(10)
-            .HorizontalAlignment(HorizontalAlignment.Center)
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(Visibility.Visible)
-            .Children(
-                new FontIcon().Glyph("\uE714").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
-                new TextBlock().Text("Inget spelas nu").FontSize(14).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
-                new TextBlock().Text("Välj en video i biblioteket eller sök på YouTube.")
-                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
-            );
-
         // Pop-out indicator: while the pop-out window is open the docked surface is
         // hidden — show where the playback went. Closing the pop-out stops playback
         // (the docked player stays paused; the user presses Play to resume).
@@ -2508,20 +2416,20 @@ public sealed partial class MainPage : Page
             .VerticalAlignment(VerticalAlignment.Center)
             .Visibility(Visibility.Collapsed)
             .Children(
-                new FontIcon().Glyph("\uE835").FontSize(32).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")).HorizontalAlignment(HorizontalAlignment.Center),
-                new TextBlock().Text("Spelas i eget fönster").FontSize(13).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
+                new FontIcon().Glyph("\uE835").FontSize(28).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")).HorizontalAlignment(HorizontalAlignment.Center),
+                new TextBlock().Text("Spelas i eget fönster").FontSize(14).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Stänger du fönstret stoppas uppspelningen.")
                     .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
             );
 
 #if WINDOWS
         var playerSurface = new Grid()
-            .Children(dockedPlayer, missingPrompt, loadingOverlay, streamError, popOutIndicator, restState);
+            .Children(dockedPlayer, missingPrompt, loadingOverlay, streamError, popOutIndicator);
 #else
         var playerSurface = new Grid()
             .Children(
                 new StackPanel()
-                    .Spacing(2)
+                    .Spacing(4)
                     .Visibility(x => x.Binding(() => vm.ShowMissingPrompt).Convert(m => m ? Visibility.Collapsed : Visibility.Visible))
                     .Children(
                         new TextBlock()
@@ -2530,24 +2438,103 @@ public sealed partial class MainPage : Page
                             .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                     ),
                 missingPrompt,
-                restState,
                 popOutIndicator
             );
 #endif
+        _playerVideoHost.Children(playerSurface);
 
-        // ── Custom transport: play/pause + seek slider + time + volume ───────────
-        // Windows-only: the transport drives the MediaPlayerElement, which is
-        // WinUI-only. On non-Windows the stage shows the "not supported" note and
-        // the transport row is collapsed (see the #if WINDOWS guard below).
-        // Streams are seekable (the ffmpeg VOD playlist declares a finite duration),
-        // so the seek slider is always enabled — no disabled state, no caption.
+        // ── Player bar: idle face + now-playing face ─────────────────────────────
+        _playerIdle = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(8)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                new FontIcon().Glyph("\uE714").FontSize(20).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).VerticalAlignment(VerticalAlignment.Center),
+                new StackPanel()
+                    .Spacing(4)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        new TextBlock().Text("Inget spelas nu").FontSize(14).FontWeight(FontWeights.SemiBold),
+                        new TextBlock().Text("Välj en video i biblioteket eller sök på YouTube.")
+                            .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                    )
+            );
+
+        var thumbnail = new Border()
+            .Width(64)
+            .Height(36)
+            .CornerRadius(new CornerRadius(4))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
+            .BorderThickness(new Thickness(1))
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Child(
+                new Grid().Children(
+                    new FontIcon().Glyph("\uE714").FontSize(14).HorizontalAlignment(HorizontalAlignment.Center).VerticalAlignment(VerticalAlignment.Center).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
+                    new Image()
+                        .Stretch(Stretch.UniformToFill)
+                        .Source(x => x.Binding(() => vm.PlayerThumbnailUri).Convert(u =>
+                            string.IsNullOrEmpty(u)
+                                ? null!
+                                : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(u))))
+                )
+            );
+
+        var sourceBadge = new Border()
+            .Padding(new Thickness(6, 2, 6, 2))
+            .CornerRadius(new CornerRadius(4))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Child(
+                new TextBlock()
+                    .Text(x => x.Binding(() => vm.PlayerSourceLabel))
+                    .FontSize(12)
+                    .FontWeight(FontWeights.SemiBold)
+                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+            );
+
+        _playerNowPlaying = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(8)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                thumbnail,
+                new StackPanel()
+                    .Spacing(4)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        new StackPanel()
+                            .Orientation(Orientation.Horizontal)
+                            .Spacing(8)
+                            .Children(
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.PlayerTitle).Convert(t => string.IsNullOrEmpty(t) ? "Spelar" : t))
+                                    .FontSize(14)
+                                    .FontWeight(FontWeights.SemiBold)
+                                    .TextTrimming(TextTrimming.CharacterEllipsis)
+                                    .VerticalAlignment(VerticalAlignment.Center),
+                                sourceBadge
+                            ),
+                        new TextBlock()
+                            .Text(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => s ?? string.Empty))
+                            .FontSize(12)
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                            .TextTrimming(TextTrimming.CharacterEllipsis)
+                            .Visibility(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
+                    )
+            );
+
+        // ── Transport (Windows-only: drives the MediaPlayerElement) ───────────────
+        // Streams are seekable (the ffmpeg VOD playlist declares a finite duration), so
+        // the seek slider is always enabled. Slider headers are gone (they cost two rows
+        // in a thin bar); the sliders carry automation names instead.
 #if WINDOWS
         var seekPositionText = new TextBlock()
-            .FontSize(11)
+            .FontSize(12)
             .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
             .VerticalAlignment(VerticalAlignment.Center);
         var seekDurationText = new TextBlock()
-            .FontSize(11)
+            .FontSize(12)
             .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
             .VerticalAlignment(VerticalAlignment.Center);
 
@@ -2573,9 +2560,9 @@ public sealed partial class MainPage : Page
 #endif
 
         var playPauseButton = new Button()
-            .Width(44)
-            .Height(44)
-            .CornerRadius(new CornerRadius(22))
+            .Width(48)
+            .Height(48)
+            .CornerRadius(new CornerRadius(24))
             .Padding(new Thickness(0))
             .Background(ThemeResource.Get<Brush>("VpAccentBrush"))
             .BorderThickness(new Thickness(0))
@@ -2599,7 +2586,7 @@ public sealed partial class MainPage : Page
                 new FontIcon()
                     .Glyph("\uE768")
                     .FontSize(16)
-                    .Foreground(new SolidColorBrush(Colors.White))
+                    .Foreground(ThemeResource.Get<Brush>("VpAccentFgBrush"))
                     .HorizontalAlignment(HorizontalAlignment.Center)
                     .VerticalAlignment(VerticalAlignment.Center)
             );
@@ -2624,9 +2611,9 @@ public sealed partial class MainPage : Page
         var seekSlider = new Slider()
             .MinWidth(120)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Header("Sök i videon")
             .SmallChange(5)
             .LargeChange(30);
+        AutomationProperties.SetName(seekSlider, "Sök i videon");
         // Dragging the thumb seeks on release (the slider is not bound two-way to the
         // position — a live binding would fight the playback clock every tick).
         bool sliderDragged = false;
@@ -2659,6 +2646,104 @@ public sealed partial class MainPage : Page
         }
 #endif
 
+        var seekCluster = new Grid()
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                new ColumnDefinition { Width = GridLength.Auto }
+            )
+            .ColumnSpacing(8)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                seekPositionText.Grid(column: 0),
+                seekSlider.Grid(column: 1),
+                seekDurationText.Grid(column: 2)
+            );
+
+        _playerTransport = new Grid()
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
+            )
+            .ColumnSpacing(8)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                playPauseButton.Grid(column: 0),
+                seekCluster.Grid(column: 1)
+            );
+#else
+        _playerTransport = new Grid();
+#endif
+
+        // ── Bar controls: kind switch, volume, theater/pop-out/close ──────────────
+        // The kind switch visibility is CODE-driven (SyncDockState): the old markup
+        // binding on the computed PlayerCanSwitchKind never re-evaluated (D1 class),
+        // leaving MP3/MP4 clickable in the rest state.
+        _playerKindSwitch = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(4)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Visibility(Visibility.Collapsed)
+            .Children(
+                BuildPlayerKindButton(vm, MediaKind.Audio),
+                BuildPlayerKindButton(vm, MediaKind.Video)
+            );
+
+        var closeButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .MinWidth(32)
+            .Padding(new Thickness(8, 6, 8, 6))
+            .CornerRadius(new CornerRadius(4))
+            .Command(x => x.Binding(() => vm.ClosePlayerCommand))
+            .Content(
+                new FontIcon().Glyph("\uE711").FontSize(12)
+            );
+        WithTip(closeButton, "Stäng avspelaren");
+
+        // Theater toggle: "Tillbaka till biblioteket" — exits theater mode so the user
+        // can browse again. Visible only while theater is active (SyncTheater flips it).
+        var theaterToggleButton = new Button()
+            .MinHeight(32)
+            .MinWidth(32)
+            .Padding(new Thickness(8, 6, 8, 6))
+            .CornerRadius(new CornerRadius(4))
+            .Command(new RelayCommand(() => { exitTheater(); return Task.CompletedTask; }))
+            .Content(
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                    .Children(
+                        new FontIcon().Glyph("\uE8A0").FontSize(12), // Back button glyph
+                        new TextBlock().Text("Tillbaka").FontSize(12)
+                    )
+            )
+            .Visibility(Visibility.Collapsed); // Flipped by SyncTheater via _theaterToggleButton
+        WithTip(theaterToggleButton, "Tillbaka till biblioteket");
+        _theaterToggleButton = theaterToggleButton;
+
+        // Expand: enter theater (the video host fills the content region). The bar is
+        // the minimal transport; theater is the full player.
+        _theaterExpandButton = WithTip(
+            new Button()
+                .MinHeight(32)
+                .MinWidth(32)
+                .Padding(new Thickness(8, 6, 8, 6))
+                .CornerRadius(new CornerRadius(4))
+                .Command(new RelayCommand(() => { _theaterMode = true; SyncTheater(); return Task.CompletedTask; }))
+                .Content(new FontIcon().Glyph("\uE740").FontSize(12)),
+            "Visa videon i teaterläge");
+
+#if WINDOWS
+        var popOutButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .MinWidth(32)
+            .Padding(new Thickness(8, 6, 8, 6))
+            .CornerRadius(new CornerRadius(4))
+            .Command(x => x.Binding(() => vm.PopOutPlayerCommand))
+            .Content(
+                new FontIcon().Glyph("\uE835").FontSize(12)
+            );
+        WithTip(popOutButton, "Öppna i eget fönster");
+#endif
+
         var volumeButton = new Button()
             .MinHeight(32) // target size: compact tier (a11y #54)
             .MinWidth(32)
@@ -2666,11 +2751,13 @@ public sealed partial class MainPage : Page
             .CornerRadius(new CornerRadius(4))
             .Command(new RelayCommand(() =>
             {
+#if WINDOWS
                 var player = dockedPlayer.MediaPlayer;
                 if (player is not null)
                 {
                     player.IsMuted = !player.IsMuted;
                 }
+#endif
             }))
             .Content(new FontIcon().Glyph("\uE767").FontSize(14));
         WithTip(volumeButton, "Ljud av/på");
@@ -2678,225 +2765,207 @@ public sealed partial class MainPage : Page
         var volumeSlider = new Slider()
             .Width(80)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Header("Volym")
             .Minimum(0)
             .Maximum(1)
             .StepFrequency(0.05)
-            .Value(x => x.Binding(() => dockedPlayer.MediaPlayer?.Volume ?? 1).TwoWay());
-
-        var transportBar = new Grid()
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto }
-            )
-            .ColumnSpacing(8)
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Children(
-                playPauseButton.Grid(column: 0),
-                seekPositionText.Grid(column: 1),
-                seekSlider.Grid(column: 2),
-                seekDurationText.Grid(column: 3),
-                new StackPanel()
-                    .Grid(column: 4)
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(4)
-                    .VerticalAlignment(VerticalAlignment.Center)
-                    .Children(volumeButton, volumeSlider)
-            );
-#else
-        var transportBar = new Grid(); // No playback on non-Windows targets.
+            .Value(1); // the docked MediaPlayer defaults to Volume 1
+        AutomationProperties.SetName(volumeSlider, "Volym");
+#if WINDOWS
+        // Code-driven one-way push: a binding expression over dockedPlayer would resolve
+        // as a path against the DataContext and dead-end (see the DataContext note above).
+        volumeSlider.ValueChanged += (_, e) =>
+        {
+            if (dockedPlayer.MediaPlayer is { } p && Math.Abs(p.Volume - (double)e.NewValue) > 0.001)
+            {
+                p.Volume = (double)e.NewValue;
+            }
+        };
 #endif
 
-        // ── Selected-item action block ───────────────────────────────────────────
-        var selectedBlock = new StackPanel()
-            .Spacing(8)
-            .Visibility(Visibility.Collapsed)
+        _playerControls = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(4)
+            .VerticalAlignment(VerticalAlignment.Center)
             .Children(
-                new StackPanel()
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(8)
-                    .Children(
-                        new FontIcon().Glyph("\uE762").FontSize(12).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")),
-                        new TextBlock()
-                            .Text(x => x.Binding(() => vm.SelectedItem).Convert(item => item?.Title ?? string.Empty))
-                            .FontSize(12)
-                            .FontWeight(FontWeights.SemiBold)
-                            .TextTrimming(TextTrimming.CharacterEllipsis)
-                    ),
-                new StackPanel()
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(6)
-                    .Children(
-                        new Button()
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .Command(x => x.Binding(() => vm.PlaySelectedCommand))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uE768").FontSize(12), new TextBlock().Text("Spela").FontSize(12))
-                            ),
-                        // Per-item format override: re-download as the other
-                        // format (MP3/MP4) regardless of the global toggle.
-                        new Button()
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .AutomationProperties(x => x.HelpText("Ladda ner som MP3 (ljud)")) // a11y #51: "MP3" alone is an abbreviation
-                            .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Audio)))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uE8D6").FontSize(12), new TextBlock().Text("MP3").FontSize(12))
-                            ),
-                        new Button()
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .AutomationProperties(x => x.HelpText("Ladda ner som MP4 (video)")) // a11y #51: "MP4" alone is an abbreviation
-                            .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Video)))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uE714").FontSize(12), new TextBlock().Text("MP4").FontSize(12))
-                            ),
-                        new Button()
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .Command(x => x.Binding(() => vm.OpenFolderSelectedCommand))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uED25").FontSize(12), new TextBlock().Text("Öppna mapp").FontSize(12))
-                            ),
-                        // Delete: irreversible when the delete mode removes files
-                        // (the default) — confirm with a dialog that names the
-                        // consequence. Keep-files mode never asks.
-                        WithTip(
-                            new Button()
-                                .MinHeight(32) // target size: compact tier (a11y #54)
-                                .Padding(new Thickness(8, 4, 8, 4))
-                                .CornerRadius(new CornerRadius(6))
-                                .Command(new RelayCommand(async () =>
-                                {
-                                    var item = vm.SelectedItem;
-                                    if (item is null)
-                                    {
-                                        return;
-                                    }
-                                    if (PreferencesService.GetDeleteMode() == DeleteMode.DeleteFiles
-                                        && !await ConfirmDeleteAsync(item.Title))
-                                    {
-                                        return;
-                                    }
-                                    vm.DeleteSelectedCommand.Execute(null);
-                                }))
-                                .Content(
-                                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                        .Children(new FontIcon().Glyph("\uE74D").FontSize(12), new TextBlock().Text("Ta bort").FontSize(12))
-                                ),
-                            "Ta bort ur biblioteket"),
-                        WithTip(
-                            new Button()
-                                .MinHeight(32) // target size: compact tier (a11y #54)
-                                .MinWidth(32)
-                                .Padding(new Thickness(8, 6, 8, 6))
-                                .CornerRadius(new CornerRadius(6))
-                                .Command(x => x.Binding(() => vm.DeselectCommand))
-                                .Content(new FontIcon().Glyph("\uE711").FontSize(12)),
-                            "Avmarkera")
-                    )
+                _playerKindSwitch,
+                volumeButton,
+                volumeSlider,
+                theaterToggleButton,
+                _theaterExpandButton
             );
+#if WINDOWS
+        _playerControls.Children.Add(popOutButton);
+#endif
+        _playerControls.Children.Add(closeButton);
 
-        // ── Queue mini-card ──────────────────────────────────────────────────────
-        var queueMini = new Border()
-            .CornerRadius(new CornerRadius(8))
-            .Padding(new Thickness(10, 8, 10, 8))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+        _playerBar = new Border()
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
             .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-            .BorderThickness(new Thickness(1))
-            .Visibility(Visibility.Collapsed)
+            .BorderThickness(new Thickness(0, 1, 0, 0))
+            .Padding(new Thickness(12, 8, 12, 8))
             .Child(
                 new Grid()
                     .ColumnDefinitions(
-                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },  // title / idle
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },  // transport
+                        new ColumnDefinition { Width = GridLength.Auto }                       // controls
+                    )
+                    .ColumnSpacing(8)
+                    .Children(
+                        _playerIdle.Grid(column: 0),
+                        _playerNowPlaying.Grid(column: 0),
+                        _playerTransport.Grid(column: 1),
+                        _playerControls.Grid(column: 2)
+                    )
+            );
+
+        // ── Dock: queue + error InfoBars above the bar (the old status band) ───────
+        // Polite live regions (#55): the job title changes once per queued job and the
+        // count when the queue size changes — both safe to announce; the percent bar is
+        // not a live region (per-tick updates would storm the screen reader).
+        var jobTitleText = new TextBlock()
+            .Text(x => x.Binding(() => vm.JobTitle))
+            .FontSize(12)
+            .FontWeight(FontWeights.SemiBold)
+            .TextTrimming(TextTrimming.CharacterEllipsis)
+            .VerticalAlignment(VerticalAlignment.Center);
+        AutomationProperties.SetLiveSetting(jobTitleText, AutomationLiveSetting.Polite);
+
+        var queueCountText = new TextBlock()
+            .Text(x => x.Binding(() => vm.QueueCountText))
+            .FontSize(12)
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+            .VerticalAlignment(VerticalAlignment.Center);
+        AutomationProperties.SetLiveSetting(queueCountText, AutomationLiveSetting.Polite);
+
+        var percentText = new TextBlock()
+            .Text(x => x.Binding(() => vm.JobPercent).Convert(p => $"{p:0}%"))
+            .FontSize(12)
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+            .VerticalAlignment(VerticalAlignment.Center);
+
+        var queueStopButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .Padding(new Thickness(10, 6, 10, 6))
+            .CornerRadius(new CornerRadius(6))
+            .Command(x => x.Binding(() => vm.StopDownloadCommand))
+            .Content(
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                    .Children(new FontIcon().Glyph("\uE711").FontSize(12), new TextBlock().Text("Avbryt").FontSize(12))
+            );
+        var queueShowButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .Padding(new Thickness(10, 6, 10, 6))
+            .CornerRadius(new CornerRadius(6))
+            .Command(x => x.Binding(() => vm.ToggleQueuePanelCommand))
+            .Content(new TextBlock().Text("Visa kön").FontSize(12));
+
+        // Actions ride inside Content (this InfoBar projection exposes no Actions panel):
+        // a second column keeps them right-aligned next to the progress readout.
+        _queueInfoBar = new InfoBar()
+            .Severity(InfoBarSeverity.Informational)
+            .Content(
+                new Grid()
+                    .ColumnDefinitions(
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
                         new ColumnDefinition { Width = GridLength.Auto }
                     )
                     .ColumnSpacing(8)
                     .Children(
-                        new ProgressRing().Width(14).Height(14).IsActive(true).Grid(column: 0).VerticalAlignment(VerticalAlignment.Center),
+                        new Grid()
+                            .Grid(column: 0)
+                            .RowDefinitions(
+                                new RowDefinition { Height = GridLength.Auto },
+                                new RowDefinition { Height = GridLength.Auto }
+                            )
+                            .RowSpacing(4)
+                            .Children(
+                                new StackPanel()
+                                    .Grid(row: 0)
+                                    .Orientation(Orientation.Horizontal)
+                                    .Spacing(8)
+                                    .VerticalAlignment(VerticalAlignment.Center)
+                                    .Children(
+                                        new ProgressRing().Width(14).Height(14).IsActive(true),
+                                        jobTitleText,
+                                        queueCountText,
+                                        percentText
+                                    ),
+                                new ProgressBar()
+                                    .Grid(row: 1)
+                                    .Height(4)
+                                    .CornerRadius(new CornerRadius(2))
+                                    .Maximum(100)
+                                    .Value(x => x.Binding(() => vm.JobPercent))
+                                    .IsIndeterminate(x => x.Binding(() => vm.IsFetching))
+                            ),
                         new StackPanel()
                             .Grid(column: 1)
-                            .Spacing(2)
+                            .Orientation(Orientation.Horizontal)
+                            .Spacing(4)
                             .VerticalAlignment(VerticalAlignment.Center)
-                            .Children(
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => vm.JobTitle))
-                                    .FontSize(12)
-                                    .FontWeight(FontWeights.SemiBold)
-                                    .TextTrimming(TextTrimming.CharacterEllipsis),
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => vm.QueueCountText))
-                                    .FontSize(11)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                            ),
-                        new Button()
-                            .Grid(column: 2)
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .Command(x => x.Binding(() => vm.StopDownloadCommand))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uE711").FontSize(12), new TextBlock().Text("Avbryt").FontSize(12))
-                            )
+                            .Children(queueStopButton, queueShowButton)
                     )
             );
 
-        return new Border()
-            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-            .BorderThickness(new Thickness(1, 0, 0, 0))
-            .Padding(new Thickness(12))
-            .Child(
-                new Grid()
-                    .RowDefinitions(
-                        new RowDefinition { Height = GridLength.Auto }, // Header
-                        new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Video surface
-                        new RowDefinition { Height = GridLength.Auto }, // Transport
-                        new RowDefinition { Height = GridLength.Auto }, // Selected item
-                        new RowDefinition { Height = GridLength.Auto }  // Queue mini
-                    )
-                    .RowSpacing(10)
-                    .Children(
-                        header.Grid(row: 0),
-                        playerSurface.Grid(row: 1).MinHeight(180),
-                        transportBar.Grid(row: 2),
-                        selectedBlock.Grid(row: 3),
-                        queueMini.Grid(row: 4)
-                    )
-            );
+        // The error InfoBar keeps the assertive live region of the old error card: the
+        // visible message is the InfoBar title; the hidden twin announces it.
+        var errorLiveText = new TextBlock()
+            .Text(x => x.Binding(() => vm.Error))
+            .Opacity(0);
+        AutomationProperties.SetLiveSetting(errorLiveText, AutomationLiveSetting.Assertive);
 
-        // Code-driven visibility sync for the player stage overlays and the selected-item /
-        // queue-mini blocks. The C#-Markup `.Visibility(x => x.Binding(...))` bindings on
-        // these elements never re-evaluated when the computed VM properties changed
-        // (IsPlayerVisible, ShowMissingPrompt, PlayerIsPopOut, IsDockedPlayerVisible,
-        // IsItemSelected, IsQueueActive) — at runtime every overlay stacked on top of the
-        // others and the rest state never hid. Syncing from PropertyChanged is the
-        // deterministic fix and matches how SyncQueueDrawer/SyncPlayerStage already work.
-        // The VM raises every one of these properties (verified in LibraryViewModel*.cs).
-        void SyncStageVisibility()
+        _errorRetryButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .Padding(new Thickness(10, 6, 10, 6))
+            .CornerRadius(new CornerRadius(6))
+            .Visibility(Visibility.Collapsed) // flipped by SyncDockState (HasFailedItems)
+            .Command(x => x.Binding(() => vm.RetryFailedCommand))
+            .Content(new TextBlock().Text("Försök igen").FontSize(12));
+
+        _errorInfoBar = new InfoBar()
+            .Severity(InfoBarSeverity.Error)
+            .IsClosable(true)
+            .Title(x => x.Binding(() => vm.Error))
+            .Content(
+                new StackPanel()
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(8)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(errorLiveText, _errorRetryButton)
+            );
+        _errorInfoBar.CloseButtonClick += (_, _) => vm.ClearErrorCommand.Execute(null);
+
+        _playerDockHost = new Grid()
+            .RowDefinitions(
+                new RowDefinition { Height = GridLength.Auto }, // InfoBars
+                new RowDefinition { Height = GridLength.Auto }  // player bar
+            )
+            .Children(
+                new StackPanel()
+                    .Grid(row: 0)
+                    .Spacing(4)
+                    .Margin(new Thickness(12, 0, 12, 0))
+                    .Children(_errorInfoBar, _queueInfoBar),
+                _playerBar.Grid(row: 1)
+            );
+        _playerDockHost.DataContext(vm);
+
+        // Code-driven visibility for the video host overlays. The C#-Markup
+        // `.Visibility(x => x.Binding(...))` bindings on these elements never re-evaluated
+        // when the computed VM properties changed (ShowMissingPrompt,
+        // PlayerIsStreamLoading, PlayerStreamError, PlayerIsPopOut,
+        // IsDockedPlayerVisible) — at runtime every overlay stacked on top of the others.
+        // Syncing from PropertyChanged is the deterministic fix (D1).
+        void SyncPlayerVisibility()
         {
             missingPrompt.Visibility = vm.ShowMissingPrompt ? Visibility.Visible : Visibility.Collapsed;
             loadingOverlay.Visibility = vm.PlayerIsStreamLoading ? Visibility.Visible : Visibility.Collapsed;
             streamError.Visibility = string.IsNullOrEmpty(vm.PlayerStreamError) ? Visibility.Collapsed : Visibility.Visible;
             popOutIndicator.Visibility = vm.PlayerIsPopOut ? Visibility.Visible : Visibility.Collapsed;
-            restState.Visibility = vm.IsPlayerVisible ? Visibility.Collapsed : Visibility.Visible;
+#if WINDOWS
             dockedPlayer.Visibility = vm.IsDockedPlayerVisible ? Visibility.Visible : Visibility.Collapsed;
-            selectedBlock.Visibility = vm.IsItemSelected ? Visibility.Visible : Visibility.Collapsed;
-            queueMini.Visibility = vm.IsQueueActive ? Visibility.Visible : Visibility.Collapsed;
+#endif
         }
 
         vm.PropertyChanged += (_, e) =>
@@ -2910,15 +2979,15 @@ public sealed partial class MainPage : Page
                 case nameof(LibraryViewModel.PlayerStreamStatus):
                 case nameof(LibraryViewModel.PlayerIsStreamLoading):
                 case nameof(LibraryViewModel.PlayerIsPopOut):
-                case nameof(LibraryViewModel.IsItemSelected):
                 case nameof(LibraryViewModel.SelectedFileMissing):
                 case nameof(LibraryViewModel.IsBusy):
                 case nameof(LibraryViewModel.QueueCount):
-                    SyncStageVisibility();
+                    SyncPlayerVisibility();
+                    SyncDockState();
                     break;
             }
         };
-        SyncStageVisibility();
+        SyncPlayerVisibility();
     }
 
     private static Button BuildPlayerKindButton(LibraryViewModel vm, MediaKind kind)
@@ -2968,9 +3037,9 @@ public sealed partial class MainPage : Page
         Grid RailItem(string glyph, string label, string accessKey, Func<bool> isActive, Action activate)
         {
             var icon = new FontIcon().Glyph(glyph).FontSize(20);
-            var text = new TextBlock().Text(label).FontSize(10);
+            var text = new TextBlock().Text(label).FontSize(12);
             var item = new Button()
-                .Width(56)
+                .Width(72)
                 .Height(56)
                 .CornerRadius(new CornerRadius(8))
                 .Padding(new Thickness(0))
@@ -2978,12 +3047,12 @@ public sealed partial class MainPage : Page
                 .Command(new RelayCommand(() => { activate(); return Task.CompletedTask; }))
                 .Content(
                     new StackPanel()
-                        .Spacing(3)
+                        .Spacing(4)
                         .HorizontalAlignment(HorizontalAlignment.Center)
                         .Children(icon.HorizontalAlignment(HorizontalAlignment.Center), text.HorizontalAlignment(HorizontalAlignment.Center))
                 )
                 .Background(x => x.Binding(() => isActive()).Convert(active => active
-                    ? BrushFromResource("VpAccentBgBrush", new SolidColorBrush(ColorHelper.FromArgb(34, 92, 200, 255)))
+                    ? BrushFromResource("VpAccentBgBrush", VpColors.AccentTint(0x22))
                     : new SolidColorBrush(Colors.Transparent)))
                 .BorderThickness(new Thickness(0));
             WithTip(item, label);
@@ -3004,7 +3073,7 @@ public sealed partial class MainPage : Page
         }
 
         var rail = new StackPanel()
-            .Spacing(6)
+            .Spacing(8)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .Children(
                 RailItem("\uE8B7", "Bibliotek", "b", () => shell.IsLibrary && !shell.SettingsOpen, () => { ExitTheater(); shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.AllMedia; }),
@@ -3037,8 +3106,8 @@ public sealed partial class MainPage : Page
                             .Child(
                                 new FontIcon()
                                     .Glyph("\uE8D6")
-                                    .FontSize(18)
-                                    .Foreground(new SolidColorBrush(Colors.White))
+                                    .FontSize(16)
+                                    .Foreground(ThemeResource.Get<Brush>("VpAccentFgBrush"))
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .VerticalAlignment(VerticalAlignment.Center)
                             ),
@@ -3104,7 +3173,7 @@ public sealed partial class MainPage : Page
                 new ColumnDefinition { Width = GridLength.Auto }, // Queue
                 new ColumnDefinition { Width = GridLength.Auto }  // Theme
             )
-            .ColumnSpacing(10)
+            .ColumnSpacing(8)
             .Children(
                 new TextBlock()
                     .Grid(column: 0)
@@ -3133,7 +3202,7 @@ public sealed partial class MainPage : Page
                     .Child(
                         new StackPanel()
                             .Orientation(Orientation.Horizontal)
-                            .Spacing(6)
+                            .Spacing(8)
                             .VerticalAlignment(VerticalAlignment.Center)
                             .Children(
                                 new Ellipse()
@@ -3173,7 +3242,7 @@ public sealed partial class MainPage : Page
                             new Grid().Children(
                                 new FontIcon()
                                     .Glyph("\uE9D2")
-                                    .FontSize(15)
+                                    .FontSize(16)
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .VerticalAlignment(VerticalAlignment.Center),
                                 new Border()
@@ -3190,7 +3259,7 @@ public sealed partial class MainPage : Page
                                             .Text(x => x.Binding(() => shell.QueueState).Convert(s => s.Count.ToString()))
                                             .FontSize(12)
                                             .FontWeight(FontWeights.SemiBold)
-                                            .Foreground(new SolidColorBrush(Colors.White))
+                                            .Foreground(ThemeResource.Get<Brush>("VpAccentFgBrush"))
                                             .HorizontalAlignment(HorizontalAlignment.Center)
                                     )
                             )
@@ -3209,7 +3278,7 @@ public sealed partial class MainPage : Page
                         .Content(
                             new FontIcon()
                                 .Glyph(x => x.Binding(() => shell.IsDark).Convert(dark => dark ? "\uE793" : "\uE706"))
-                                .FontSize(15)
+                                .FontSize(16)
                         ),
                     "Växla tema")
             );
@@ -3247,15 +3316,15 @@ public sealed partial class MainPage : Page
                     .VerticalAlignment(VerticalAlignment.Top)
                     .Padding(new Thickness(14, 9, 14, 9))
                     .CornerRadius(new CornerRadius(6))
-                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
                     .Command(x => x.Binding(() => vm.CheckAllCommand))
                     .Content(
                         new StackPanel()
                             .Orientation(Orientation.Horizontal)
-                            .Spacing(6)
+                            .Spacing(8)
                             .Children(
                                 new FontIcon().Glyph("\uE895").FontSize(12),
-                                new TextBlock().Text(x => x.Binding(() => vm.CheckAllText)).FontSize(13).FontWeight(FontWeights.SemiBold)
+                                new TextBlock().Text(x => x.Binding(() => vm.CheckAllText)).FontSize(14).FontWeight(FontWeights.SemiBold)
                             )
                     )
             );
@@ -3299,10 +3368,10 @@ public sealed partial class MainPage : Page
             .TextWrapping(TextWrapping.Wrap)
             .Foreground(x => x.Binding(() => vm.AppCheckStatus).Convert(s =>
                 string.IsNullOrEmpty(s)
-                    ? BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray))
+                    ? BrushFromResource("VpTextSecondaryBrush", VpColors.SecondaryFallback)
                     : s.Contains("misslyckades")
                         ? BrushFromResource("VpErrorBrush", VpColors.Base("error").Solid)
-                        : BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray))))
+                        : BrushFromResource("VpTextSecondaryBrush", VpColors.SecondaryFallback)))
             .Visibility(x => x.Binding(() => vm.AppCheckStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
 
         return new Border()
@@ -3332,7 +3401,7 @@ public sealed partial class MainPage : Page
                             .Child(
                                 new FontIcon()
                                     .Glyph("\uE777")
-                                    .FontSize(15)
+                                    .FontSize(16)
                                     .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .VerticalAlignment(VerticalAlignment.Center)
@@ -3340,7 +3409,7 @@ public sealed partial class MainPage : Page
                         new StackPanel()
                             .Grid(column: 1)
                             .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(3)
+                            .Spacing(4)
                             .Children(
                                 new TextBlock()
                                     .Text("appen")
@@ -3356,7 +3425,7 @@ public sealed partial class MainPage : Page
                         new StackPanel()
                             .Grid(column: 2)
                             .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(6)
+                            .Spacing(8)
                             .Children(
                                 // Explicit user action — shown only after a newer version was found.
                                 new Button()
@@ -3365,11 +3434,11 @@ public sealed partial class MainPage : Page
                                     .CornerRadius(new CornerRadius(6))
                                     .Visibility(x => x.Binding(() => vm.AppHasUpdate).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
                                     .Command(x => x.Binding(() => vm.UpdateAppCommand))
-                                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
                                     .Content(
                                         new StackPanel()
                                             .Orientation(Orientation.Horizontal)
-                                            .Spacing(6)
+                                            .Spacing(8)
                                             .Children(
                                                 new ProgressRing()
                                                     .Width(14)
@@ -3378,7 +3447,7 @@ public sealed partial class MainPage : Page
                                                     .Visibility(x => x.Binding(() => vm.AppBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
                                                 new TextBlock()
                                                     .Text(x => x.Binding(() => vm.AppBusy).Convert(b => b ? "Uppdaterar..." : "Uppdatera nu"))
-                                                    .FontSize(13)
+                                                    .FontSize(14)
                                                     .FontWeight(FontWeights.SemiBold)
                                             )
                                     ),
@@ -3391,12 +3460,12 @@ public sealed partial class MainPage : Page
                                     .Content(
                                         new StackPanel()
                                             .Orientation(Orientation.Horizontal)
-                                            .Spacing(6)
+                                            .Spacing(8)
                                             .Children(
                                                 new FontIcon().Glyph("\uE895").FontSize(12),
                                                 new TextBlock()
                                                     .Text(x => x.Binding(() => vm.AppCheckText))
-                                                    .FontSize(13)
+                                                    .FontSize(14)
                                             )
                                     )
                             )
@@ -3413,12 +3482,12 @@ public sealed partial class MainPage : Page
             .TextWrapping(TextWrapping.Wrap)
             .Foreground(x => x.Binding(() => tool.StatusText).Convert(s =>
                 string.IsNullOrEmpty(s)
-                    ? BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray))
+                    ? BrushFromResource("VpTextSecondaryBrush", VpColors.SecondaryFallback)
                     : s.Contains("misslyckades")
                         ? BrushFromResource("VpErrorBrush", VpColors.Base("error").Solid)
                         : s.StartsWith("Ny version tillgänglig", StringComparison.Ordinal)
                             ? BrushFromResource("VpWarningBrush", VpColors.Base("warning").Solid)
-                            : BrushFromResource("VpTextSecondaryBrush", new SolidColorBrush(Colors.Gray))))
+                            : BrushFromResource("VpTextSecondaryBrush", VpColors.SecondaryFallback)))
             .Visibility(x => x.Binding(() => tool.StatusText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
         AutomationProperties.SetLiveSetting(statusText, AutomationLiveSetting.Assertive);
 
@@ -3449,7 +3518,7 @@ public sealed partial class MainPage : Page
                             .Child(
                                 new FontIcon()
                                     .Glyph(tool.Glyph)
-                                    .FontSize(15)
+                                    .FontSize(16)
                                     .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .VerticalAlignment(VerticalAlignment.Center)
@@ -3457,7 +3526,7 @@ public sealed partial class MainPage : Page
                         new StackPanel()
                             .Grid(column: 1)
                             .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(3)
+                            .Spacing(4)
                             .Children(
                                 new TextBlock()
                                     .Text(x => x.Binding(() => tool.Title))
@@ -3476,7 +3545,7 @@ public sealed partial class MainPage : Page
                         new StackPanel()
                             .Grid(column: 2)
                             .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(6)
+                            .Spacing(8)
                             .Children(
                                 // Contextual action: only shown when there is something to
                                 // update/fetch — a disabled "Senaste" status button was
@@ -3491,7 +3560,7 @@ public sealed partial class MainPage : Page
                                     .Content(
                                         new TextBlock()
                                             .Text(x => x.Binding(() => tool.InstalledVersion).Convert(v => v is null ? "Hämta" : "Uppdatera"))
-                                            .FontSize(13)
+                                            .FontSize(14)
                                             .FontWeight(FontWeights.SemiBold)
                                     ),
                                 new Button()
@@ -3503,7 +3572,7 @@ public sealed partial class MainPage : Page
                                     .Content(
                                         new StackPanel()
                                             .Orientation(Orientation.Horizontal)
-                                            .Spacing(6)
+                                            .Spacing(8)
                                             .Children(
                                                 new ProgressRing()
                                                     .Width(14)
@@ -3512,7 +3581,7 @@ public sealed partial class MainPage : Page
                                                     .Visibility(x => x.Binding(() => tool.Busy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
                                                 new TextBlock()
                                                     .Text(x => x.Binding(() => tool.Busy).Convert(b => b ? "Hämtar..." : "Kontrollera uppdatering"))
-                                                    .FontSize(13)
+                                                    .FontSize(14)
                                             )
                                     )
                             )
@@ -3533,7 +3602,7 @@ public sealed partial class MainPage : Page
             .Children(
                 new TextBlock()
                     .Text(label)
-                    .FontSize(13)
+                    .FontSize(14)
                     .VerticalAlignment(VerticalAlignment.Center),
                 control
                     .HorizontalAlignment(HorizontalAlignment.Right)
@@ -3568,7 +3637,7 @@ public sealed partial class MainPage : Page
             .BorderThickness(new Thickness(1))
             .Child(
                 new StackPanel()
-                    .Spacing(10)
+                    .Spacing(8)
                     .Children(
                         new Grid()
                             .ColumnDefinitions(
@@ -3588,14 +3657,14 @@ public sealed partial class MainPage : Page
                                     .Child(
                                         new FontIcon()
                                             .Glyph("\uE8B7")
-                                            .FontSize(15)
+                                            .FontSize(16)
                                             .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
                                             .HorizontalAlignment(HorizontalAlignment.Center)
                                             .VerticalAlignment(VerticalAlignment.Center)
                                     ),
                                 new StackPanel()
                                     .Grid(column: 1)
-                                    .Spacing(3)
+                                    .Spacing(4)
                                     .Children(
                                         new TextBlock().Text("Bibliotek").FontSize(14).FontWeight(FontWeights.SemiBold),
                                         new TextBlock().Text("Video-kvalitet och bildfrekvens för nya nedladdningar, samt vad som händer med filer när du tar bort en post.")
@@ -3639,7 +3708,7 @@ public sealed partial class MainPage : Page
             .Visibility(x => x.Binding(() => vm.ToolsReady).Convert(ready => ready ? Visibility.Collapsed : Visibility.Visible))
             .Child(
                 new StackPanel()
-                    .Spacing(10)
+                    .Spacing(8)
                     .Children(
                         new StackPanel()
                             .Orientation(Orientation.Horizontal)
@@ -3657,7 +3726,7 @@ public sealed partial class MainPage : Page
                             ),
                         new TextBlock()
                             .Text("Vid nedladdning krävs yt-dlp och ffmpeg. Du kan hämta dem direkt här – de sparas lokalt i appen.")
-                            .FontSize(13)
+                            .FontSize(14)
                             .TextWrapping(TextWrapping.Wrap)
                             .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
                         new StackPanel()
@@ -3752,10 +3821,10 @@ public sealed partial class MainPage : Page
                             .Content(
                                 new StackPanel()
                                     .Orientation(Orientation.Horizontal)
-                                    .Spacing(6)
+                                    .Spacing(8)
                                     .Children(
                                         new FontIcon().Glyph("\uE77F").FontSize(14),
-                                        new TextBlock().Text("Klistra in").FontSize(13).FontWeight(FontWeights.Medium)
+                                        new TextBlock().Text("Klistra in").FontSize(14).FontWeight(FontWeights.Medium)
                                     )
                             )
                     )
@@ -3797,10 +3866,10 @@ public sealed partial class MainPage : Page
                             .Content(
                                 new StackPanel()
                                     .Orientation(Orientation.Horizontal)
-                                    .Spacing(6)
+                                    .Spacing(8)
                                     .Children(
                                         new FontIcon().Glyph("\uED25").FontSize(14),
-                                        new TextBlock().Text("Bläddra").FontSize(13).FontWeight(FontWeights.Medium)
+                                        new TextBlock().Text("Bläddra").FontSize(14).FontWeight(FontWeights.Medium)
                                     )
                             )
                     )
@@ -3811,7 +3880,7 @@ public sealed partial class MainPage : Page
     private static StackPanel BuildSimpleFormatToggle(MainViewModel vm)
     {
         return new StackPanel()
-            .Spacing(6)
+            .Spacing(8)
             .Children(
                 new TextBlock()
                     .Text("Format")
@@ -3830,7 +3899,7 @@ public sealed partial class MainPage : Page
         var progressLabel = new TextBlock()
             .Grid(column: 0)
             .Text(x => x.Binding(() => vm.ProgressLabel))
-            .FontSize(13)
+            .FontSize(14)
             .FontWeight(FontWeights.SemiBold);
 
         // Polite live region (#55): the visible label embeds the percent, which changes
@@ -3852,7 +3921,7 @@ public sealed partial class MainPage : Page
             .Visibility(x => x.Binding(() => vm.ShowProgress).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
             .Child(
                 new StackPanel()
-                    .Spacing(10)
+                    .Spacing(8)
                     .Children(
                         new Grid()
                             .ColumnDefinitions(
@@ -3919,7 +3988,7 @@ public sealed partial class MainPage : Page
                     .Height(48)
                     .HorizontalAlignment(HorizontalAlignment.Stretch)
                     .CornerRadius(new CornerRadius(8))
-                    .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
                     .Command(x => x.Binding(() => vm.DownloadCommand))
                     .IsEnabled(x => x.Binding(() => vm.CanDownload))
                     .Visibility(x => x.Binding(() => vm.IsFinishedNotBusy).Convert(f => f ? Visibility.Collapsed : Visibility.Visible))
@@ -3929,7 +3998,7 @@ public sealed partial class MainPage : Page
                                 // Busy State
                                 new StackPanel()
                                     .Orientation(Orientation.Horizontal)
-                                    .Spacing(10)
+                                    .Spacing(8)
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .VerticalAlignment(VerticalAlignment.Center)
                                     .Visibility(x => x.Binding(() => vm.IsBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
@@ -3938,10 +4007,10 @@ public sealed partial class MainPage : Page
                                             .Width(18)
                                             .Height(18)
                                             .IsActive(true)
-                                            .Foreground(new SolidColorBrush(Colors.White)),
+                                            .Foreground(ThemeResource.Get<Brush>("VpAccentFgBrush")),
                                         new TextBlock()
                                             .Text("Laddar ner & konverterar...")
-                                            .FontSize(15)
+                                            .FontSize(16)
                                             .FontWeight(FontWeights.SemiBold)
                                             .VerticalAlignment(VerticalAlignment.Center)
                                     ),
@@ -3949,7 +4018,7 @@ public sealed partial class MainPage : Page
                                 // Normal Ready State
                                 new StackPanel()
                                     .Orientation(Orientation.Horizontal)
-                                    .Spacing(10)
+                                    .Spacing(8)
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .VerticalAlignment(VerticalAlignment.Center)
                                     .Visibility(x => x.Binding(() => vm.IsBusy).Convert(b => b ? Visibility.Collapsed : Visibility.Visible))
@@ -3959,7 +4028,7 @@ public sealed partial class MainPage : Page
                                             .FontSize(16),
                                         new TextBlock()
                                             .Text(x => x.Binding(() => vm.DownloadButtonText))
-                                            .FontSize(15)
+                                            .FontSize(16)
                                             .FontWeight(FontWeights.SemiBold)
                                             .VerticalAlignment(VerticalAlignment.Center)
                                     )
@@ -3968,7 +4037,7 @@ public sealed partial class MainPage : Page
 
                 // Finished State: success card with Open file / Open folder / Download another
                 new StackPanel()
-                    .Spacing(10)
+                    .Spacing(8)
                     .Visibility(x => x.Binding(() => vm.IsFinishedNotBusy).Convert(f => f ? Visibility.Visible : Visibility.Collapsed))
                     .Children(
                         // Open file (when the finished path is known)
@@ -3986,7 +4055,7 @@ public sealed partial class MainPage : Page
                                     .HorizontalAlignment(HorizontalAlignment.Center)
                                     .Children(
                                         new FontIcon().Glyph("\uE7F3").FontSize(14),
-                                        new TextBlock().Text("Öppna fil").FontSize(13).FontWeight(FontWeights.SemiBold)
+                                        new TextBlock().Text("Öppna fil").FontSize(14).FontWeight(FontWeights.SemiBold)
                                     )
                             ),
                         // Two-button row
@@ -3995,7 +4064,7 @@ public sealed partial class MainPage : Page
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
                     )
-                    .ColumnSpacing(10)
+                    .ColumnSpacing(8)
                     .Children(
                         new Button()
                             .Grid(column: 0)
@@ -4018,7 +4087,7 @@ public sealed partial class MainPage : Page
                             .Height(48)
                             .HorizontalAlignment(HorizontalAlignment.Stretch)
                             .CornerRadius(new CornerRadius(8))
-                            .Style(ThemeResource.Get<Style>("AccentButtonStyle"))
+                            .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
                             .Command(x => x.Binding(() => vm.ResetCommand))
                             .Content(
                                 new StackPanel()

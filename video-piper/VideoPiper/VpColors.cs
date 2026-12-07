@@ -24,6 +24,25 @@ public static class VpColors
     /// <summary>Dark-theme error override (AA on the dark tinted card).</summary>
     public const string DarkErrorHex = "#FFFCA5A5";
 
+    /// <summary>Accent hex (dark/default) and light-theme accent — the single source for the
+    /// Vp*Accent* tokens in App.xaml / App.xaml.cs, so runtime fallbacks never re-hardcode them.</summary>
+    public const string AccentHex = "#FF5CC8FF"; // 92, 200, 255
+    public const string LightAccentHex = "#FF0067C0"; // 0, 103, 192
+
+    /// <summary>Foreground for glyphs/text ON an accent fill. The dark-theme accent is a light
+    /// cyan, so dark ink passes 11.1:1; the light-theme accent is a deep blue, so white passes
+    /// 5.7:1. White-on-accent (the old play glyph) measured 1.88:1 — never again.</summary>
+    public const string AccentFgDarkHex = "#FF0B0D12"; // dark theme: ink on light cyan
+    public const string AccentFgLightHex = "#FFFFFFFF"; // light theme: white on deep blue
+
+    /// <summary>Accent fill tint at the given alpha (0x22 = 13% bg, 0x66 = 40% stroke), for the
+    /// runtime brush fallbacks in MainPage — never re-hardcode the accent hex.</summary>
+    public static SolidColorBrush AccentTint(byte alpha) => Tint(AccentHex, alpha);
+
+    /// <summary>Neutral secondary-text fallback for runtime brush lookups when a Vp* token is
+    /// missing (the App.xaml tokens always exist; this keeps the fallback single-sourced).</summary>
+    public static SolidColorBrush SecondaryFallback => new(ColorFromHex("#FF9AA3B2"));
+
     /// <summary>Base brush pair for a state: solid + 13% fill (Bg) + 40% stroke (Border).</summary>
     public static (SolidColorBrush Solid, SolidColorBrush Bg, SolidColorBrush Border) Base(string state) => state switch
     {

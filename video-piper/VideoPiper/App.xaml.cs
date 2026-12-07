@@ -113,6 +113,7 @@ public partial class App : Application
             ["VpAccentHoverBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x1A, 0x78, 0xCF)),
             ["VpAccentBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0x00, 0x67, 0xC0)),
             ["VpAccentBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0x00, 0x67, 0xC0)),
+            ["VpAccentFgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xFF, 0xFF, 0xFF)),
             ["VpBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF5, 0xF6, 0xF8)),
             ["VpSurfaceBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xFF, 0xFF, 0xFF)),
             ["VpSurfaceAltBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xEE, 0xF1, 0xF5)),
@@ -135,6 +136,7 @@ public partial class App : Application
             ["VpAccentBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0x5C, 0xC8, 0xFF)),
             ["VpAccentBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0x5C, 0xC8, 0xFF)),
             ["VpBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x0B, 0x0D, 0x12)),
+            ["VpAccentFgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x0B, 0x0D, 0x12)),
             ["VpSurfaceBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x14, 0x17, 0x1F)),
             ["VpSurfaceAltBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x1B, 0x1F, 0x2A)),
             ["VpSurfaceStrokeBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(36, 255, 255, 255)),
@@ -169,6 +171,17 @@ public partial class App : Application
         MainWindow.Title = "Video Piper";
         MainWindowInstance = MainWindow;
         Host = builder.Build();
+
+        // Row-menu commands for the library row template (App.xaml LibraryItemTemplate):
+        // that template's XAML is parsed at InitializeComponent — before any VM exists — so
+        // its MenuFlyout items bind through DynamicResource. Register the command objects
+        // here so they resolve when a row is instantiated.
+        var libraryVmForRows = Host.Services.GetRequiredService<ViewModels.LibraryViewModel>();
+        Resources["VpRowPlayCommand"] = libraryVmForRows.PlayItemCommand;
+        Resources["VpRowDownloadAudioCommand"] = libraryVmForRows.DownloadItemAudioCommand;
+        Resources["VpRowDownloadVideoCommand"] = libraryVmForRows.DownloadItemVideoCommand;
+        Resources["VpRowOpenFolderCommand"] = libraryVmForRows.OpenFolderItemCommand;
+        Resources["VpRowDeleteCommand"] = libraryVmForRows.DeleteItemCommand;
 
         // The LibraryItem model is compiled standalone by the test project (no App
         // reference), so it cannot reach the dispatcher directly. Wire its
