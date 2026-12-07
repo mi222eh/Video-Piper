@@ -28,7 +28,7 @@ that step needs `uv` on PATH. The Velopack CLI (`Velopack.Cli` .NET tool) is
 installed on demand via `dotnet tool install --global Velopack.Cli`.
 
 Flags:
-    -v/--app-version    Version string (default: 3.3.1)
+    -v/--app-version    Version string (default: 3.3.2)
     -o/--output         Output directory (default: installer/output)
     --publish           Force a fresh `dotnet publish` even if the bundle is current
     --zip-only          Build the portable ZIP archive only
@@ -78,7 +78,7 @@ from velopack import (  # noqa: E402  (same-directory module)
 )
 
 APP_NAME = "Video Piper"
-APP_VERSION = "3.3.1"
+APP_VERSION = "3.3.2"
 APP_EXE = "VideoPiper.exe"
 WINDOWS_TFM = "net10.0-windows10.0.26100"
 ZIP_BASENAME = "VideoPiper"
