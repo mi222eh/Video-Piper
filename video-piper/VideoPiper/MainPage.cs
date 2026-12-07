@@ -29,17 +29,31 @@ public sealed partial class MainPage : Page
     // App-update banner state (built once from the SettingsViewModel).
     private Border? _updateBanner;
     private bool _updateBannerDismissed;
-    // Player stage + queue drawer (built once in the constructor; SyncPlayerStage /
-    // SyncQueueDrawer toggle their visibility with the active mode).
-    private readonly Border _playerStage;
-    private readonly Grid _queueDrawerHost;
-    // Theater mode (video-hero): the player stage expands to fill the content region
-    // while watching, and the browse content collapses. Driven entirely from code
-    // (SyncTheater) — never a markup visibility binding (E2E D1 lesson).
+    // Persistent player (media-app shell): the video host (theater surface, a child of
+    // the content column), the bottom player bar, the dock band (queue/error InfoBars +
+    // bar) and the queue drawer host. SyncPlayerDock / SyncTheater / SyncDockState
+    // toggle their visibility from code (D1 lesson).
+    private Grid _playerVideoHost;
+    private Border _playerBar;
+    private Grid _playerDockHost;
+    private InfoBar _queueInfoBar = null!;
+    private InfoBar _errorInfoBar = null!;
+    private Grid _queueDrawerHost;
+    // Bar faces / control groups SyncDockState flips (assigned in BuildPlayer).
+    private StackPanel _playerIdle;
+    private StackPanel _playerNowPlaying;
+    private Grid _playerTransport;
+    private StackPanel _playerControls;
+    private StackPanel _playerKindSwitch;
+    private Button _errorRetryButton = null!;
+    // Theater mode (video-hero): the video host fills the content region while watching
+    // and the browse content collapses. Driven entirely from code (SyncTheater) —
+    // never a markup visibility binding (E2E D1 lesson).
     private bool _theaterMode;
-    private Grid? _contentColumn;
+    private bool _theaterActive;
+    private bool _theaterShown;
     private Button? _theaterToggleButton;
-    private Grid? _rootGrid;
+    private Button? _theaterExpandButton;
 
 
     public MainPage()
@@ -53,6 +67,9 @@ public sealed partial class MainPage : Page
         _settingsVm = App.Host.Services.GetRequiredService<SettingsViewModel>();
         _settingsVm.PropertyChanged += OnSettingsVmPropertyChanged;
         _burnVm = App.Host.Services.GetRequiredService<CdBurnViewModel>();
+        // Row-menu delete confirmation lives in the UI layer (consequence-named dialog);
+        // the VM asks through this pluggable hook.
+        LibraryViewModel.DeleteConfirmationHook = ConfirmDeleteAsync;
 
         // Lazy mode init (#40): the views are empty slots until their mode is
         // first activated - SyncModeViews builds the content and starts the
@@ -63,40 +80,42 @@ public sealed partial class MainPage : Page
         _burnView = new Grid();
         _settingsView = new Grid();
 
-        // Studio Black shell: 72px nav rail (left, full height) + 48px title strip
-        // (top) + the mode views (center) + the persistent player stage (right column)
-        // + the queue drawer (overlay). SyncModeViews / SyncPlayerStage / SyncQueueDrawer
-        // keep the stage and drawer in sync with the active mode.
-        _playerStage = BuildPlayerStage(_libraryVm, ExitTheater);
+        // Media-app shell: 88px nav rail (left, full height) + 48px title strip (top) +
+        // the mode views (center) + the persistent player dock (bottom: queue/error
+        // InfoBars + player bar). The video surface is a child of the content column and
+        // is revealed by theater mode (SyncTheater) — theater stays the primary player.
+        BuildPlayer(_libraryVm, ExitTheater);
         _queueDrawerHost = new Grid();
+        // The drawer's bindings resolve against this DataContext (it lives outside every
+        // mode view — same reason as the player hosts below).
+        _queueDrawerHost.DataContext(_libraryVm);
 
         var viewHost = new Grid()
             .Children(
                 _simpleView,
                 _libraryView,
                 _burnView,
-                _settingsView
+                _settingsView,
+                _playerVideoHost
             );
 
         var root = new Grid()
             .ColumnDefinitions(
                 new ColumnDefinition { Width = new GridLength(88) },  // Nav rail
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }, // Content column
-                new ColumnDefinition { Width = new GridLength(360) }  // Player stage column
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } // Content column
             )
             .RowDefinitions(
                 new RowDefinition { Height = new GridLength(48) }, // Title strip
-                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // Content + stage
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Content
+                new RowDefinition { Height = GridLength.Auto } // Player dock
             )
             .Children(
                 BuildNavRail(_shell, _libraryVm).Grid(row: 0, rowSpan: 2, column: 0),
                 BuildTitleStrip(_shell, _simpleVm, _libraryVm).Grid(row: 0, column: 1),
                 viewHost.Grid(row: 1, column: 1),
-                _playerStage.Grid(row: 1, column: 2),
+                _playerDockHost.Grid(row: 2, column: 0, columnSpan: 2),
                 _queueDrawerHost.Grid(row: 1, column: 1)
             );
-        _contentColumn = viewHost;
-        _rootGrid = root;
 
         this
             .Background(ThemeResource.Get<Brush>("VpBgBrush"))
@@ -139,7 +158,7 @@ public sealed partial class MainPage : Page
         _libraryVm.PropertyChanged += OnLibraryVmPropertyChanged;
         // Theater mode: entering playback (any Spela action raises PlaybackRequested)
         // expands the player to the main screen area. The docked TryPlay wiring stays
-        // inside BuildPlayerStage; this handler only flips the layout flag.
+        // inside BuildPlayer; this handler only flips the layout flag.
         _libraryVm.PlaybackRequested += () =>
         {
             _theaterMode = true;
@@ -189,6 +208,27 @@ public sealed partial class MainPage : Page
             }
             SyncTheater();
         }
+
+        // A missing-file prompt is a player-area state: give it the theater surface so its
+        // Ladda ner / Strömma actions have a full-width home (the dock bar can't carry
+        // them). SyncTheater decides whether theater stays.
+        if (e.PropertyName is nameof(LibraryViewModel.ShowMissingPrompt)
+            && _libraryVm.ShowMissingPrompt
+            && _shell.IsLibrary
+            && !_shell.SettingsOpen)
+        {
+            _theaterMode = true;
+        }
+
+        // The dock reports queue/error state and the bar's faces — all code-driven (D1).
+        if (e.PropertyName is nameof(LibraryViewModel.IsQueueActive)
+            or nameof(LibraryViewModel.Error)
+            or nameof(LibraryViewModel.HasFailedItems)
+            or nameof(LibraryViewModel.PlayerCanSwitchKind)
+            or nameof(LibraryViewModel.IsPlayerVisible))
+        {
+            SyncDockState();
+        }
     }
 
     private void SyncModeViews()
@@ -200,7 +240,7 @@ public sealed partial class MainPage : Page
             _libraryView.Visibility = Visibility.Collapsed;
             _burnView.Visibility = Visibility.Collapsed;
             _settingsView.Visibility = Visibility.Visible;
-            SyncPlayerStage();
+            SyncPlayerDock();
             SyncTheater();
             SyncQueueDrawer();
             return;
@@ -223,110 +263,109 @@ public sealed partial class MainPage : Page
         _libraryView.Visibility = _shell.IsLibrary ? Visibility.Visible : Visibility.Collapsed;
         _burnView.Visibility = _shell.IsBurn ? Visibility.Visible : Visibility.Collapsed;
         _settingsView.Visibility = Visibility.Collapsed;
-        SyncPlayerStage();
+        SyncPlayerDock();
         SyncTheater();
         SyncQueueDrawer();
     }
 
-    // The player stage is the library mode's persistent right column: visible while
-    // library mode is active (and settings are closed), hidden in every other mode.
-    private void SyncPlayerStage()
+    // The player dock (queue/error InfoBars + player bar) is the library mode's
+    // persistent bottom band: visible while library mode is active (and settings are
+    // closed), hidden in every other mode.
+    private void SyncPlayerDock()
     {
-        _playerStage.Visibility = _shell.IsLibrary && !_shell.SettingsOpen
+        _playerDockHost.Visibility = _shell.IsLibrary && !_shell.SettingsOpen
             ? Visibility.Visible
             : Visibility.Collapsed;
+        SyncDockState();
     }
 
-    // Theater mode: the player stage becomes the main screen area (fills the content
-    // region) and the browse content collapses. Entered automatically when playback
-    // starts (PlaybackRequested) and by the stage's "Tillbaka till biblioteket" toggle;
-    // exited when the player is closed/deselected, when the user leaves library mode,
-    // or via the toggle. The stage is reparented between the content column and the
-    // stage column so the video always dominates while watching.
+    // Code-driven visibility for everything the dock reports (D1: markup visibility
+    // bindings on computed VM props never re-evaluate — the kind-switch defect was
+    // exactly this): the InfoBars, the bar's idle/now-playing faces, transport, kind
+    // switch and the theater expand button.
+    private void SyncDockState()
+    {
+        var libraryVisible = _shell.IsLibrary && !_shell.SettingsOpen;
+        _queueInfoBar.IsOpen = libraryVisible && _libraryVm.IsQueueActive;
+        _errorInfoBar.IsOpen = libraryVisible && !string.IsNullOrEmpty(_libraryVm.Error);
+        _errorRetryButton.Visibility = libraryVisible && _libraryVm.HasFailedItems
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        var loaded = _libraryVm.IsPlayerVisible || _libraryVm.ShowMissingPrompt;
+        _playerIdle.Visibility = loaded ? Visibility.Collapsed : Visibility.Visible;
+        _playerNowPlaying.Visibility = loaded ? Visibility.Visible : Visibility.Collapsed;
+        _playerTransport.Visibility = loaded ? Visibility.Visible : Visibility.Collapsed;
+        _playerControls.Visibility = loaded ? Visibility.Visible : Visibility.Collapsed;
+        _playerKindSwitch.Visibility = _libraryVm.PlayerCanSwitchKind && loaded
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        // The expand button offers theater while the bar is the only player surface;
+        // while theater is active the bar's "Tillbaka" toggle takes over.
+        if (_theaterExpandButton is not null)
+        {
+            _theaterExpandButton.Visibility =
+                loaded && !_theaterActive ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    // Theater mode: the video host (a permanent child of the content column) fills the
+    // content region and the mode views step aside; the player bar stays in the dock as
+    // the minimal transport. Entered automatically when playback starts
+    // (PlaybackRequested), by the bar's expand button, and for the missing-file prompt;
+    // exited via the "Tillbaka" toggle, the nav rail, leaving library mode / settings,
+    // or the player being cleared. G1 invariant (#86): every exit path restores the
+    // mode views — the inactive branch calls SyncModeViews exactly once per theater
+    // visit (re-entry safe: _theaterShown gates the nested call).
     private void SyncTheater()
     {
-        if (_contentColumn is null || _rootGrid is null)
-        {
-            return;
-        }
+        var active = _theaterMode && _shell.IsLibrary && !_shell.SettingsOpen
+            && (_libraryVm.IsPlayerVisible || _libraryVm.ShowMissingPrompt);
+        _theaterActive = active;
 
-        // Theater only makes sense while the library mode is active and something is loaded.
-        var active = _theaterMode && _shell.IsLibrary && !_shell.SettingsOpen && _libraryVm.IsPlayerVisible;
-
-        // The stage lives in root's column 2 (the dedicated stage column) by default.
-        // In theater mode it moves INTO the content column (viewHost, root's column 1) so
-        // it fills the whole content region. The mode views inside viewHost are collapsed
-        // (not viewHost itself — the stage is now a child of viewHost and must render).
-        // Reparenting between two parents requires Remove from the old parent first
-        // (a UIElement can only have one parent).
-        var inContentColumn = _contentColumn.Children.Contains(_playerStage);
-        if (active && !inContentColumn)
+        if (active)
         {
-            _rootGrid.Children.Remove(_playerStage);
-            _contentColumn.Children.Add(_playerStage);
-            _playerStage.Grid(row: 0, column: 0); // viewHost has no row/col defs; fill it
-            // Collapse the mode views so only the stage shows in the content region.
+            // The video host lives inside the content column (viewHost): reveal it and
+            // collapse the mode views so the video dominates the content region.
+            _playerVideoHost.Visibility = Visibility.Visible;
             _simpleView.Visibility = Visibility.Collapsed;
             _libraryView.Visibility = Visibility.Collapsed;
             _burnView.Visibility = Visibility.Collapsed;
             _settingsView.Visibility = Visibility.Collapsed;
-            // Collapse the dedicated stage column (root column 2) so the content column
-            // (root column 1, where the stage now lives) expands to fill the width — no
-            // empty 360px gap on the right.
-            if (_rootGrid.ColumnDefinitions.Count > 2)
-            {
-                _rootGrid.ColumnDefinitions[2].Width = new GridLength(0);
-            }
+            _theaterShown = true;
         }
-        else if (!active && inContentColumn)
+        else
         {
-            _contentColumn.Children.Remove(_playerStage);
-            _rootGrid.Children.Add(_playerStage);
-            _playerStage.Grid(row: 1, column: 2);
-            // Restore the dedicated stage column width.
-            if (_rootGrid.ColumnDefinitions.Count > 2)
+            _playerVideoHost.Visibility = Visibility.Collapsed;
+            if (_theaterShown)
             {
-                _rootGrid.ColumnDefinitions[2].Width = new GridLength(360);
+                _theaterShown = false;
+                // G1 (#86): restore the mode views exactly as SyncModeViews would set
+                // them for the current shell state.
+                SyncModeViews();
             }
-            // The mode views were collapsed when the stage moved into the content
-            // column; restore them exactly as SyncModeViews would set them for the
-            // current shell state. Exit paths that reach this branch directly
-            // (Tillbaka toggle, nav-rail exit, player cleared) never run
-            // SyncModeViews themselves, so without this the content region stays
-            // blank after leaving theater mode (#86). Re-entry is safe: the stage
-            // is already back in the stage column, so the nested SyncTheater()
-            // call finds nothing to reparent.
-            SyncModeViews();
         }
-
-        // The stage is visible in both layouts (it is the hero either way); the nav rail
-        // and title strip stay put.
-        _playerStage.Visibility = _shell.IsLibrary && !_shell.SettingsOpen
-            ? Visibility.Visible
-            : Visibility.Collapsed;
 
         // Flip the "Tillbaka" toggle: visible only while theater is active.
         if (_theaterToggleButton is not null)
         {
             _theaterToggleButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        SyncDockState();
     }
 
-    // Exits theater mode (used by the stage toggle + nav-rail Bibliotek + mode changes).
+    // Exits theater mode (used by the bar's "Tillbaka" toggle + nav-rail Bibliotek/Sök
+    // + mode changes). SyncTheater restores the mode views (G1 invariant).
     private void ExitTheater()
     {
         if (_theaterMode)
         {
             _theaterMode = false;
             SyncTheater();
-            ExitTheaterRequested?.Invoke();
         }
     }
-
-    // Raised when the user clicks the stage's "Tillbaka till biblioteket" toggle or the
-    // nav-rail Bibliotek item while theater is active. BuildPlayerStage subscribes to
-    // this to flip the toggle button's visibility (theater → browse).
-    public event Action? ExitTheaterRequested;
 
     // The queue drawer overlays the content column while the queue panel is open in
     // library mode (the VM auto-closes it when every job has finished).
@@ -2002,7 +2041,10 @@ public sealed partial class MainPage : Page
             .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
             .BorderThickness(new Thickness(1, 1, 0, 1))
             .Padding(new Thickness(12, 10, 12, 10))
-            .HorizontalAlignment(HorizontalAlignment.Stretch)
+            // Fixed-width, right-anchored pane (Gestalt common region): the drawer is a
+            // pane over the content column, not a full-width sheet that covers the list.
+            .HorizontalAlignment(HorizontalAlignment.Right)
+            .Width(400)
             .VerticalAlignment(VerticalAlignment.Stretch)
             .Child(
                 new Grid()
@@ -2184,152 +2226,31 @@ public sealed partial class MainPage : Page
 
 
     /// <summary>
-    /// Studio Black player stage: the persistent right column of the library mode.
-    /// The video is the hero — a full-width MediaPlayerElement fills the top, with a
-    /// custom transport bar (play/pause, seek slider, volume), the MP3/MP4 kind switch,
-    /// pop-out/close, the selected-item action block and the queue mini-card below.
-    /// The four overlay states (missing file, buffering, stream error, rest state) and
-    /// the pop-out pause contract are preserved from the old dock.
+    /// Builds the persistent player — the core of the media-app redesign:
+    ///  - the video host: MediaPlayerElement + the four overlay states. It lives inside
+    ///    the content column and is revealed by theater mode (SyncTheater); theater
+    ///    stays the primary player.
+    ///  - the player bar: a Spotify-style persistent bottom band (thumbnail, title/meta,
+    ///    transport, seek, kind switch, theater/pop-out/close) in the dock row.
+    ///  - the dock band: queue + error InfoBars above the bar (the old status band).
+    /// All dynamic visibility is code-driven (SyncPlayerVisibility / SyncDockState /
+    /// SyncTheater): markup visibility bindings on computed VM props never re-evaluate
+    /// (D1 lesson) — which also retires the kind-switch markup binding defect.
     /// </summary>
-    private Border BuildPlayerStage(LibraryViewModel vm, Action exitTheater)
+    private void BuildPlayer(LibraryViewModel vm, Action exitTheater)
     {
-        // ── Header: title + source badge + kind switch + pop-out/close ──────────
-        var closeButton = new Button()
-            .MinHeight(32) // target size: compact tier (a11y #54)
-            .MinWidth(32)
-            .Padding(new Thickness(8, 6, 8, 6))
-            .CornerRadius(new CornerRadius(4))
-            .Command(x => x.Binding(() => vm.ClosePlayerCommand))
-            .Content(
-                new FontIcon().Glyph("\uE711").FontSize(12)
-            );
-        WithTip(closeButton, "Stäng avspelaren");
-#if WINDOWS
-        var popOutButton = new Button()
-            .MinHeight(32) // target size: compact tier (a11y #54)
-            .MinWidth(32)
-            .Padding(new Thickness(8, 6, 8, 6))
-            .CornerRadius(new CornerRadius(4))
-            .Margin(new Thickness(0, 0, 4, 0))
-            .Command(x => x.Binding(() => vm.PopOutPlayerCommand))
-            .Content(
-                new FontIcon().Glyph("\uE835").FontSize(12)
-            );
-        WithTip(popOutButton, "Öppna i eget fönster");
-#endif
-
-        // Theater toggle: "Tillbaka till biblioteket" — exits theater mode so the user
-        // can browse again. Visible only while theater is active (flipped by SyncTheater
-        // via the captured action passed to BuildPlayerStage). MinHeight 32 = compact tier.
-        var theaterToggleButton = new Button()
-            .MinHeight(32)
-            .MinWidth(32)
-            .Padding(new Thickness(8, 6, 8, 6))
-            .CornerRadius(new CornerRadius(4))
-            .Command(new RelayCommand(() => { exitTheater(); return Task.CompletedTask; }))
-            .Content(
-                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                    .Children(
-                        new FontIcon().Glyph("\uE8A0").FontSize(12), // Back button glyph
-                        new TextBlock().Text("Tillbaka").FontSize(12)
-                    )
-            )
-            .Visibility(Visibility.Collapsed); // Flipped by SyncTheater via _theaterToggleButton field
-        WithTip(theaterToggleButton, "Tillbaka till biblioteket");
-        _theaterToggleButton = theaterToggleButton;
-
-#if WINDOWS
-        var headerButtons = new StackPanel()
-            .Orientation(Orientation.Horizontal)
-            .Spacing(4)
-            .Children(theaterToggleButton, popOutButton, closeButton);
-#else
-        var headerButtons = new StackPanel()
-            .Orientation(Orientation.Horizontal)
-            .Spacing(4)
-            .Children(theaterToggleButton, closeButton);
-#endif
-
-        // Theater toggle visibility: shown when PlaybackRequested fires (theater enters),
-        // hidden when exitTheater is invoked (theater exits). Both are wired above via the
-        // exitTheater callback and the PlaybackRequested subscription.
-
-        var kindSwitch = new StackPanel()
-            .Orientation(Orientation.Horizontal)
-            .Spacing(4)
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Margin(new Thickness(0, 0, 8, 0))
-            .Visibility(x => x.Binding(() => vm.PlayerCanSwitchKind).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
-            .Children(
-                BuildPlayerKindButton(vm, MediaKind.Audio),
-                BuildPlayerKindButton(vm, MediaKind.Video)
-            );
-
-        var sourceBadge = new Border()
-            .Padding(new Thickness(6, 2, 6, 2))
-            .CornerRadius(new CornerRadius(4))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Child(
-                new TextBlock()
-                    .Text(x => x.Binding(() => vm.PlayerSourceLabel))
-                    .FontSize(12)
-                    .FontWeight(FontWeights.SemiBold)
-                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-            );
-
-        var titleStack = new StackPanel()
-            .Spacing(4)
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Children(
-                new StackPanel()
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(8)
-                    .Children(
-                        new FontIcon()
-                            .Glyph("\uE768")
-                            .FontSize(14)
-                            .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
-                            .VerticalAlignment(VerticalAlignment.Center),
-                        new TextBlock()
-                            .Text(x => x.Binding(() => vm.PlayerTitle).Convert(t => string.IsNullOrEmpty(t) ? "Spelar" : t))
-                            .FontSize(14)
-                            .FontWeight(FontWeights.SemiBold)
-                            .TextTrimming(TextTrimming.CharacterEllipsis)
-                            .VerticalAlignment(VerticalAlignment.Center),
-                        sourceBadge
-                    ),
-                new TextBlock()
-                    .Text(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => s ?? string.Empty))
-                    .FontSize(12)
-                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                    .TextTrimming(TextTrimming.CharacterEllipsis)
-                    .Visibility(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
-            );
-
-        var header = new Grid()
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto }
-            )
-            .ColumnSpacing(8)
-            .Children(
-                titleStack.Grid(column: 0),
-                kindSwitch.Grid(column: 1),
-                headerButtons.Grid(column: 2)
-            );
-
-        // ── Video surface + overlays ─────────────────────────────────────────────
-        // MediaPlayerElement is WinUI-only (the Skia target has no media playback),
-        // so the player element AND its transport wiring stay inside #if WINDOWS;
-        // the transport bar below is Windows-only too (see the #if WINDOWS guard
-        // around it). On non-Windows the stage shows the "not supported" note.
+        // ── Video host: surface + overlays (the theater stage) ───────────────────
+        _playerVideoHost = new Grid();
+        // The video host and the dock live outside every mode view, so their vm.* bindings
+        // resolve against THIS DataContext — without it every binding in the player
+        // silently dead-ends (the old stage column never set one: its title / source
+        // badge / stream-status bindings rendered empty in the baseline screenshots).
+        _playerVideoHost.DataContext(vm);
 #if WINDOWS
         var dockedPlayer = new MediaPlayerElement()
             .Stretch(Stretch.Uniform)
             .Background(new SolidColorBrush(Colors.Black))
-            // Visibility driven by SyncStageVisibility (code) — the markup binding never
+            // Visibility driven by SyncPlayerVisibility (code) — the markup binding never
             // re-evaluated (E2E defect: player surface stayed visible under overlays).
             .Visibility(Visibility.Collapsed)
             .AutoPlay(false)
@@ -2431,9 +2352,9 @@ public sealed partial class MainPage : Page
             .Spacing(8)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .VerticalAlignment(VerticalAlignment.Center)
-            // Visibility is driven by SyncStageVisibility (code), not a markup binding: the
-            // C#-Markup Visibility binding never re-evaluated for these computed VM props,
-            // so every overlay rendered on top of each other (E2E defect).
+            // Visibility is driven by SyncPlayerVisibility (code), not a markup binding:
+            // the C#-Markup Visibility binding never re-evaluated for these computed VM
+            // props, so every overlay rendered on top of each other (E2E defect D1).
             .Visibility(Visibility.Collapsed)
             .Children(
                 new FontIcon().Glyph("\uE895").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
@@ -2486,19 +2407,6 @@ public sealed partial class MainPage : Page
                     .Content(new TextBlock().Text("Försök igen").FontSize(12))
             );
 
-        // Rest state: nothing loaded — never a bare panel.
-        var restState = new StackPanel()
-            .Spacing(8)
-            .HorizontalAlignment(HorizontalAlignment.Center)
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Visibility(Visibility.Visible)
-            .Children(
-                new FontIcon().Glyph("\uE714").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
-                new TextBlock().Text("Inget spelas nu").FontSize(14).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
-                new TextBlock().Text("Välj en video i biblioteket eller sök på YouTube.")
-                    .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
-            );
-
         // Pop-out indicator: while the pop-out window is open the docked surface is
         // hidden — show where the playback went. Closing the pop-out stops playback
         // (the docked player stays paused; the user presses Play to resume).
@@ -2516,7 +2424,7 @@ public sealed partial class MainPage : Page
 
 #if WINDOWS
         var playerSurface = new Grid()
-            .Children(dockedPlayer, missingPrompt, loadingOverlay, streamError, popOutIndicator, restState);
+            .Children(dockedPlayer, missingPrompt, loadingOverlay, streamError, popOutIndicator);
 #else
         var playerSurface = new Grid()
             .Children(
@@ -2530,24 +2438,103 @@ public sealed partial class MainPage : Page
                             .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                     ),
                 missingPrompt,
-                restState,
                 popOutIndicator
             );
 #endif
+        _playerVideoHost.Children(playerSurface);
 
-        // ── Custom transport: play/pause + seek slider + time + volume ───────────
-        // Windows-only: the transport drives the MediaPlayerElement, which is
-        // WinUI-only. On non-Windows the stage shows the "not supported" note and
-        // the transport row is collapsed (see the #if WINDOWS guard below).
-        // Streams are seekable (the ffmpeg VOD playlist declares a finite duration),
-        // so the seek slider is always enabled — no disabled state, no caption.
+        // ── Player bar: idle face + now-playing face ─────────────────────────────
+        _playerIdle = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(8)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                new FontIcon().Glyph("\uE714").FontSize(20).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).VerticalAlignment(VerticalAlignment.Center),
+                new StackPanel()
+                    .Spacing(4)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        new TextBlock().Text("Inget spelas nu").FontSize(14).FontWeight(FontWeights.SemiBold),
+                        new TextBlock().Text("Välj en video i biblioteket eller sök på YouTube.")
+                            .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                    )
+            );
+
+        var thumbnail = new Border()
+            .Width(64)
+            .Height(36)
+            .CornerRadius(new CornerRadius(4))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
+            .BorderThickness(new Thickness(1))
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Child(
+                new Grid().Children(
+                    new FontIcon().Glyph("\uE714").FontSize(14).HorizontalAlignment(HorizontalAlignment.Center).VerticalAlignment(VerticalAlignment.Center).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
+                    new Image()
+                        .Stretch(Stretch.UniformToFill)
+                        .Source(x => x.Binding(() => vm.PlayerThumbnailUri).Convert(u =>
+                            string.IsNullOrEmpty(u)
+                                ? null!
+                                : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(u))))
+                )
+            );
+
+        var sourceBadge = new Border()
+            .Padding(new Thickness(6, 2, 6, 2))
+            .CornerRadius(new CornerRadius(4))
+            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Child(
+                new TextBlock()
+                    .Text(x => x.Binding(() => vm.PlayerSourceLabel))
+                    .FontSize(12)
+                    .FontWeight(FontWeights.SemiBold)
+                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+            );
+
+        _playerNowPlaying = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(8)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                thumbnail,
+                new StackPanel()
+                    .Spacing(4)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        new StackPanel()
+                            .Orientation(Orientation.Horizontal)
+                            .Spacing(8)
+                            .Children(
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.PlayerTitle).Convert(t => string.IsNullOrEmpty(t) ? "Spelar" : t))
+                                    .FontSize(14)
+                                    .FontWeight(FontWeights.SemiBold)
+                                    .TextTrimming(TextTrimming.CharacterEllipsis)
+                                    .VerticalAlignment(VerticalAlignment.Center),
+                                sourceBadge
+                            ),
+                        new TextBlock()
+                            .Text(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => s ?? string.Empty))
+                            .FontSize(12)
+                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                            .TextTrimming(TextTrimming.CharacterEllipsis)
+                            .Visibility(x => x.Binding(() => vm.PlayerSubtitle).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
+                    )
+            );
+
+        // ── Transport (Windows-only: drives the MediaPlayerElement) ───────────────
+        // Streams are seekable (the ffmpeg VOD playlist declares a finite duration), so
+        // the seek slider is always enabled. Slider headers are gone (they cost two rows
+        // in a thin bar); the sliders carry automation names instead.
 #if WINDOWS
         var seekPositionText = new TextBlock()
-            .FontSize(11)
+            .FontSize(12)
             .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
             .VerticalAlignment(VerticalAlignment.Center);
         var seekDurationText = new TextBlock()
-            .FontSize(11)
+            .FontSize(12)
             .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
             .VerticalAlignment(VerticalAlignment.Center);
 
@@ -2624,9 +2611,9 @@ public sealed partial class MainPage : Page
         var seekSlider = new Slider()
             .MinWidth(120)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Header("Sök i videon")
             .SmallChange(5)
             .LargeChange(30);
+        AutomationProperties.SetName(seekSlider, "Sök i videon");
         // Dragging the thumb seeks on release (the slider is not bound two-way to the
         // position — a live binding would fight the playback clock every tick).
         bool sliderDragged = false;
@@ -2659,6 +2646,104 @@ public sealed partial class MainPage : Page
         }
 #endif
 
+        var seekCluster = new Grid()
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                new ColumnDefinition { Width = GridLength.Auto }
+            )
+            .ColumnSpacing(8)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                seekPositionText.Grid(column: 0),
+                seekSlider.Grid(column: 1),
+                seekDurationText.Grid(column: 2)
+            );
+
+        _playerTransport = new Grid()
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
+            )
+            .ColumnSpacing(8)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Children(
+                playPauseButton.Grid(column: 0),
+                seekCluster.Grid(column: 1)
+            );
+#else
+        _playerTransport = new Grid();
+#endif
+
+        // ── Bar controls: kind switch, volume, theater/pop-out/close ──────────────
+        // The kind switch visibility is CODE-driven (SyncDockState): the old markup
+        // binding on the computed PlayerCanSwitchKind never re-evaluated (D1 class),
+        // leaving MP3/MP4 clickable in the rest state.
+        _playerKindSwitch = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(4)
+            .VerticalAlignment(VerticalAlignment.Center)
+            .Visibility(Visibility.Collapsed)
+            .Children(
+                BuildPlayerKindButton(vm, MediaKind.Audio),
+                BuildPlayerKindButton(vm, MediaKind.Video)
+            );
+
+        var closeButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .MinWidth(32)
+            .Padding(new Thickness(8, 6, 8, 6))
+            .CornerRadius(new CornerRadius(4))
+            .Command(x => x.Binding(() => vm.ClosePlayerCommand))
+            .Content(
+                new FontIcon().Glyph("\uE711").FontSize(12)
+            );
+        WithTip(closeButton, "Stäng avspelaren");
+
+        // Theater toggle: "Tillbaka till biblioteket" — exits theater mode so the user
+        // can browse again. Visible only while theater is active (SyncTheater flips it).
+        var theaterToggleButton = new Button()
+            .MinHeight(32)
+            .MinWidth(32)
+            .Padding(new Thickness(8, 6, 8, 6))
+            .CornerRadius(new CornerRadius(4))
+            .Command(new RelayCommand(() => { exitTheater(); return Task.CompletedTask; }))
+            .Content(
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                    .Children(
+                        new FontIcon().Glyph("\uE8A0").FontSize(12), // Back button glyph
+                        new TextBlock().Text("Tillbaka").FontSize(12)
+                    )
+            )
+            .Visibility(Visibility.Collapsed); // Flipped by SyncTheater via _theaterToggleButton
+        WithTip(theaterToggleButton, "Tillbaka till biblioteket");
+        _theaterToggleButton = theaterToggleButton;
+
+        // Expand: enter theater (the video host fills the content region). The bar is
+        // the minimal transport; theater is the full player.
+        _theaterExpandButton = WithTip(
+            new Button()
+                .MinHeight(32)
+                .MinWidth(32)
+                .Padding(new Thickness(8, 6, 8, 6))
+                .CornerRadius(new CornerRadius(4))
+                .Command(new RelayCommand(() => { _theaterMode = true; SyncTheater(); return Task.CompletedTask; }))
+                .Content(new FontIcon().Glyph("\uE740").FontSize(12)),
+            "Visa videon i teaterläge");
+
+#if WINDOWS
+        var popOutButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .MinWidth(32)
+            .Padding(new Thickness(8, 6, 8, 6))
+            .CornerRadius(new CornerRadius(4))
+            .Command(x => x.Binding(() => vm.PopOutPlayerCommand))
+            .Content(
+                new FontIcon().Glyph("\uE835").FontSize(12)
+            );
+        WithTip(popOutButton, "Öppna i eget fönster");
+#endif
+
         var volumeButton = new Button()
             .MinHeight(32) // target size: compact tier (a11y #54)
             .MinWidth(32)
@@ -2666,11 +2751,13 @@ public sealed partial class MainPage : Page
             .CornerRadius(new CornerRadius(4))
             .Command(new RelayCommand(() =>
             {
+#if WINDOWS
                 var player = dockedPlayer.MediaPlayer;
                 if (player is not null)
                 {
                     player.IsMuted = !player.IsMuted;
                 }
+#endif
             }))
             .Content(new FontIcon().Glyph("\uE767").FontSize(14));
         WithTip(volumeButton, "Ljud av/på");
@@ -2678,225 +2765,207 @@ public sealed partial class MainPage : Page
         var volumeSlider = new Slider()
             .Width(80)
             .VerticalAlignment(VerticalAlignment.Center)
-            .Header("Volym")
             .Minimum(0)
             .Maximum(1)
             .StepFrequency(0.05)
-            .Value(x => x.Binding(() => dockedPlayer.MediaPlayer?.Volume ?? 1).TwoWay());
-
-        var transportBar = new Grid()
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = GridLength.Auto }
-            )
-            .ColumnSpacing(8)
-            .VerticalAlignment(VerticalAlignment.Center)
-            .Children(
-                playPauseButton.Grid(column: 0),
-                seekPositionText.Grid(column: 1),
-                seekSlider.Grid(column: 2),
-                seekDurationText.Grid(column: 3),
-                new StackPanel()
-                    .Grid(column: 4)
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(4)
-                    .VerticalAlignment(VerticalAlignment.Center)
-                    .Children(volumeButton, volumeSlider)
-            );
-#else
-        var transportBar = new Grid(); // No playback on non-Windows targets.
+            .Value(1); // the docked MediaPlayer defaults to Volume 1
+        AutomationProperties.SetName(volumeSlider, "Volym");
+#if WINDOWS
+        // Code-driven one-way push: a binding expression over dockedPlayer would resolve
+        // as a path against the DataContext and dead-end (see the DataContext note above).
+        volumeSlider.ValueChanged += (_, e) =>
+        {
+            if (dockedPlayer.MediaPlayer is { } p && Math.Abs(p.Volume - (double)e.NewValue) > 0.001)
+            {
+                p.Volume = (double)e.NewValue;
+            }
+        };
 #endif
 
-        // ── Selected-item action block ───────────────────────────────────────────
-        var selectedBlock = new StackPanel()
-            .Spacing(8)
-            .Visibility(Visibility.Collapsed)
+        _playerControls = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(4)
+            .VerticalAlignment(VerticalAlignment.Center)
             .Children(
-                new StackPanel()
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(8)
-                    .Children(
-                        new FontIcon().Glyph("\uE762").FontSize(12).Foreground(ThemeResource.Get<Brush>("VpAccentBrush")),
-                        new TextBlock()
-                            .Text(x => x.Binding(() => vm.SelectedItem).Convert(item => item?.Title ?? string.Empty))
-                            .FontSize(12)
-                            .FontWeight(FontWeights.SemiBold)
-                            .TextTrimming(TextTrimming.CharacterEllipsis)
-                    ),
-                new StackPanel()
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(8)
-                    .Children(
-                        new Button()
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .Command(x => x.Binding(() => vm.PlaySelectedCommand))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uE768").FontSize(12), new TextBlock().Text("Spela").FontSize(12))
-                            ),
-                        // Per-item format override: re-download as the other
-                        // format (MP3/MP4) regardless of the global toggle.
-                        new Button()
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .AutomationProperties(x => x.HelpText("Ladda ner som MP3 (ljud)")) // a11y #51: "MP3" alone is an abbreviation
-                            .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Audio)))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uE8D6").FontSize(12), new TextBlock().Text("MP3").FontSize(12))
-                            ),
-                        new Button()
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .AutomationProperties(x => x.HelpText("Ladda ner som MP4 (video)")) // a11y #51: "MP4" alone is an abbreviation
-                            .Command(new RelayCommand(() => vm.DownloadSelectedAsAsync(MediaKind.Video)))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uE714").FontSize(12), new TextBlock().Text("MP4").FontSize(12))
-                            ),
-                        new Button()
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .Command(x => x.Binding(() => vm.OpenFolderSelectedCommand))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uED25").FontSize(12), new TextBlock().Text("Öppna mapp").FontSize(12))
-                            ),
-                        // Delete: irreversible when the delete mode removes files
-                        // (the default) — confirm with a dialog that names the
-                        // consequence. Keep-files mode never asks.
-                        WithTip(
-                            new Button()
-                                .MinHeight(32) // target size: compact tier (a11y #54)
-                                .Padding(new Thickness(8, 4, 8, 4))
-                                .CornerRadius(new CornerRadius(6))
-                                .Command(new RelayCommand(async () =>
-                                {
-                                    var item = vm.SelectedItem;
-                                    if (item is null)
-                                    {
-                                        return;
-                                    }
-                                    if (PreferencesService.GetDeleteMode() == DeleteMode.DeleteFiles
-                                        && !await ConfirmDeleteAsync(item.Title))
-                                    {
-                                        return;
-                                    }
-                                    vm.DeleteSelectedCommand.Execute(null);
-                                }))
-                                .Content(
-                                    new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                        .Children(new FontIcon().Glyph("\uE74D").FontSize(12), new TextBlock().Text("Ta bort").FontSize(12))
-                                ),
-                            "Ta bort ur biblioteket"),
-                        WithTip(
-                            new Button()
-                                .MinHeight(32) // target size: compact tier (a11y #54)
-                                .MinWidth(32)
-                                .Padding(new Thickness(8, 6, 8, 6))
-                                .CornerRadius(new CornerRadius(6))
-                                .Command(x => x.Binding(() => vm.DeselectCommand))
-                                .Content(new FontIcon().Glyph("\uE711").FontSize(12)),
-                            "Avmarkera")
-                    )
+                _playerKindSwitch,
+                volumeButton,
+                volumeSlider,
+                theaterToggleButton,
+                _theaterExpandButton
             );
+#if WINDOWS
+        _playerControls.Children.Add(popOutButton);
+#endif
+        _playerControls.Children.Add(closeButton);
 
-        // ── Queue mini-card ──────────────────────────────────────────────────────
-        var queueMini = new Border()
-            .CornerRadius(new CornerRadius(8))
-            .Padding(new Thickness(10, 8, 10, 8))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+        _playerBar = new Border()
+            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
             .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-            .BorderThickness(new Thickness(1))
-            .Visibility(Visibility.Collapsed)
+            .BorderThickness(new Thickness(0, 1, 0, 0))
+            .Padding(new Thickness(12, 8, 12, 8))
             .Child(
                 new Grid()
                     .ColumnDefinitions(
-                        new ColumnDefinition { Width = GridLength.Auto },
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },  // title / idle
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },  // transport
+                        new ColumnDefinition { Width = GridLength.Auto }                       // controls
+                    )
+                    .ColumnSpacing(8)
+                    .Children(
+                        _playerIdle.Grid(column: 0),
+                        _playerNowPlaying.Grid(column: 0),
+                        _playerTransport.Grid(column: 1),
+                        _playerControls.Grid(column: 2)
+                    )
+            );
+
+        // ── Dock: queue + error InfoBars above the bar (the old status band) ───────
+        // Polite live regions (#55): the job title changes once per queued job and the
+        // count when the queue size changes — both safe to announce; the percent bar is
+        // not a live region (per-tick updates would storm the screen reader).
+        var jobTitleText = new TextBlock()
+            .Text(x => x.Binding(() => vm.JobTitle))
+            .FontSize(12)
+            .FontWeight(FontWeights.SemiBold)
+            .TextTrimming(TextTrimming.CharacterEllipsis)
+            .VerticalAlignment(VerticalAlignment.Center);
+        AutomationProperties.SetLiveSetting(jobTitleText, AutomationLiveSetting.Polite);
+
+        var queueCountText = new TextBlock()
+            .Text(x => x.Binding(() => vm.QueueCountText))
+            .FontSize(12)
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+            .VerticalAlignment(VerticalAlignment.Center);
+        AutomationProperties.SetLiveSetting(queueCountText, AutomationLiveSetting.Polite);
+
+        var percentText = new TextBlock()
+            .Text(x => x.Binding(() => vm.JobPercent).Convert(p => $"{p:0}%"))
+            .FontSize(12)
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+            .VerticalAlignment(VerticalAlignment.Center);
+
+        var queueStopButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .Padding(new Thickness(10, 6, 10, 6))
+            .CornerRadius(new CornerRadius(6))
+            .Command(x => x.Binding(() => vm.StopDownloadCommand))
+            .Content(
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                    .Children(new FontIcon().Glyph("\uE711").FontSize(12), new TextBlock().Text("Avbryt").FontSize(12))
+            );
+        var queueShowButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .Padding(new Thickness(10, 6, 10, 6))
+            .CornerRadius(new CornerRadius(6))
+            .Command(x => x.Binding(() => vm.ToggleQueuePanelCommand))
+            .Content(new TextBlock().Text("Visa kön").FontSize(12));
+
+        // Actions ride inside Content (this InfoBar projection exposes no Actions panel):
+        // a second column keeps them right-aligned next to the progress readout.
+        _queueInfoBar = new InfoBar()
+            .Severity(InfoBarSeverity.Informational)
+            .Content(
+                new Grid()
+                    .ColumnDefinitions(
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
                         new ColumnDefinition { Width = GridLength.Auto }
                     )
                     .ColumnSpacing(8)
                     .Children(
-                        new ProgressRing().Width(14).Height(14).IsActive(true).Grid(column: 0).VerticalAlignment(VerticalAlignment.Center),
+                        new Grid()
+                            .Grid(column: 0)
+                            .RowDefinitions(
+                                new RowDefinition { Height = GridLength.Auto },
+                                new RowDefinition { Height = GridLength.Auto }
+                            )
+                            .RowSpacing(4)
+                            .Children(
+                                new StackPanel()
+                                    .Grid(row: 0)
+                                    .Orientation(Orientation.Horizontal)
+                                    .Spacing(8)
+                                    .VerticalAlignment(VerticalAlignment.Center)
+                                    .Children(
+                                        new ProgressRing().Width(14).Height(14).IsActive(true),
+                                        jobTitleText,
+                                        queueCountText,
+                                        percentText
+                                    ),
+                                new ProgressBar()
+                                    .Grid(row: 1)
+                                    .Height(4)
+                                    .CornerRadius(new CornerRadius(2))
+                                    .Maximum(100)
+                                    .Value(x => x.Binding(() => vm.JobPercent))
+                                    .IsIndeterminate(x => x.Binding(() => vm.IsFetching))
+                            ),
                         new StackPanel()
                             .Grid(column: 1)
+                            .Orientation(Orientation.Horizontal)
                             .Spacing(4)
                             .VerticalAlignment(VerticalAlignment.Center)
-                            .Children(
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => vm.JobTitle))
-                                    .FontSize(12)
-                                    .FontWeight(FontWeights.SemiBold)
-                                    .TextTrimming(TextTrimming.CharacterEllipsis),
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => vm.QueueCountText))
-                                    .FontSize(11)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                            ),
-                        new Button()
-                            .Grid(column: 2)
-                            .MinHeight(32) // target size: compact tier (a11y #54)
-                            .Padding(new Thickness(8, 4, 8, 4))
-                            .CornerRadius(new CornerRadius(6))
-                            .Command(x => x.Binding(() => vm.StopDownloadCommand))
-                            .Content(
-                                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
-                                    .Children(new FontIcon().Glyph("\uE711").FontSize(12), new TextBlock().Text("Avbryt").FontSize(12))
-                            )
+                            .Children(queueStopButton, queueShowButton)
                     )
             );
 
-        return new Border()
-            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-            .BorderThickness(new Thickness(1, 0, 0, 0))
-            .Padding(new Thickness(12))
-            .Child(
-                new Grid()
-                    .RowDefinitions(
-                        new RowDefinition { Height = GridLength.Auto }, // Header
-                        new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Video surface
-                        new RowDefinition { Height = GridLength.Auto }, // Transport
-                        new RowDefinition { Height = GridLength.Auto }, // Selected item
-                        new RowDefinition { Height = GridLength.Auto }  // Queue mini
-                    )
-                    .RowSpacing(8)
-                    .Children(
-                        header.Grid(row: 0),
-                        playerSurface.Grid(row: 1).MinHeight(180),
-                        transportBar.Grid(row: 2),
-                        selectedBlock.Grid(row: 3),
-                        queueMini.Grid(row: 4)
-                    )
-            );
+        // The error InfoBar keeps the assertive live region of the old error card: the
+        // visible message is the InfoBar title; the hidden twin announces it.
+        var errorLiveText = new TextBlock()
+            .Text(x => x.Binding(() => vm.Error))
+            .Opacity(0);
+        AutomationProperties.SetLiveSetting(errorLiveText, AutomationLiveSetting.Assertive);
 
-        // Code-driven visibility sync for the player stage overlays and the selected-item /
-        // queue-mini blocks. The C#-Markup `.Visibility(x => x.Binding(...))` bindings on
-        // these elements never re-evaluated when the computed VM properties changed
-        // (IsPlayerVisible, ShowMissingPrompt, PlayerIsPopOut, IsDockedPlayerVisible,
-        // IsItemSelected, IsQueueActive) — at runtime every overlay stacked on top of the
-        // others and the rest state never hid. Syncing from PropertyChanged is the
-        // deterministic fix and matches how SyncQueueDrawer/SyncPlayerStage already work.
-        // The VM raises every one of these properties (verified in LibraryViewModel*.cs).
-        void SyncStageVisibility()
+        _errorRetryButton = new Button()
+            .MinHeight(32) // target size: compact tier (a11y #54)
+            .Padding(new Thickness(10, 6, 10, 6))
+            .CornerRadius(new CornerRadius(6))
+            .Visibility(Visibility.Collapsed) // flipped by SyncDockState (HasFailedItems)
+            .Command(x => x.Binding(() => vm.RetryFailedCommand))
+            .Content(new TextBlock().Text("Försök igen").FontSize(12));
+
+        _errorInfoBar = new InfoBar()
+            .Severity(InfoBarSeverity.Error)
+            .IsClosable(true)
+            .Title(x => x.Binding(() => vm.Error))
+            .Content(
+                new StackPanel()
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(8)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(errorLiveText, _errorRetryButton)
+            );
+        _errorInfoBar.CloseButtonClick += (_, _) => vm.ClearErrorCommand.Execute(null);
+
+        _playerDockHost = new Grid()
+            .RowDefinitions(
+                new RowDefinition { Height = GridLength.Auto }, // InfoBars
+                new RowDefinition { Height = GridLength.Auto }  // player bar
+            )
+            .Children(
+                new StackPanel()
+                    .Grid(row: 0)
+                    .Spacing(4)
+                    .Margin(new Thickness(12, 0, 12, 0))
+                    .Children(_errorInfoBar, _queueInfoBar),
+                _playerBar.Grid(row: 1)
+            );
+        _playerDockHost.DataContext(vm);
+
+        // Code-driven visibility for the video host overlays. The C#-Markup
+        // `.Visibility(x => x.Binding(...))` bindings on these elements never re-evaluated
+        // when the computed VM properties changed (ShowMissingPrompt,
+        // PlayerIsStreamLoading, PlayerStreamError, PlayerIsPopOut,
+        // IsDockedPlayerVisible) — at runtime every overlay stacked on top of the others.
+        // Syncing from PropertyChanged is the deterministic fix (D1).
+        void SyncPlayerVisibility()
         {
             missingPrompt.Visibility = vm.ShowMissingPrompt ? Visibility.Visible : Visibility.Collapsed;
             loadingOverlay.Visibility = vm.PlayerIsStreamLoading ? Visibility.Visible : Visibility.Collapsed;
             streamError.Visibility = string.IsNullOrEmpty(vm.PlayerStreamError) ? Visibility.Collapsed : Visibility.Visible;
             popOutIndicator.Visibility = vm.PlayerIsPopOut ? Visibility.Visible : Visibility.Collapsed;
-            restState.Visibility = vm.IsPlayerVisible ? Visibility.Collapsed : Visibility.Visible;
+#if WINDOWS
             dockedPlayer.Visibility = vm.IsDockedPlayerVisible ? Visibility.Visible : Visibility.Collapsed;
-            selectedBlock.Visibility = vm.IsItemSelected ? Visibility.Visible : Visibility.Collapsed;
-            queueMini.Visibility = vm.IsQueueActive ? Visibility.Visible : Visibility.Collapsed;
+#endif
         }
 
         vm.PropertyChanged += (_, e) =>
@@ -2910,15 +2979,15 @@ public sealed partial class MainPage : Page
                 case nameof(LibraryViewModel.PlayerStreamStatus):
                 case nameof(LibraryViewModel.PlayerIsStreamLoading):
                 case nameof(LibraryViewModel.PlayerIsPopOut):
-                case nameof(LibraryViewModel.IsItemSelected):
                 case nameof(LibraryViewModel.SelectedFileMissing):
                 case nameof(LibraryViewModel.IsBusy):
                 case nameof(LibraryViewModel.QueueCount):
-                    SyncStageVisibility();
+                    SyncPlayerVisibility();
+                    SyncDockState();
                     break;
             }
         };
-        SyncStageVisibility();
+        SyncPlayerVisibility();
     }
 
     private static Button BuildPlayerKindButton(LibraryViewModel vm, MediaKind kind)

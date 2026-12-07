@@ -822,7 +822,7 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
     /// <summary>Loads a library item's chosen format, streaming when that file is not on disk.</summary>
     private void LoadItemIntoPlayer(LibraryItem item, MediaKind kind, bool play)
     {
-        SetPlayerCore(item.Title, BuildItemSubtitle(item), item.Id, kind);
+        SetPlayerCore(item.Title, BuildItemSubtitle(item), item.Id, kind, item.ThumbnailUri);
         PlayingItem = item;
         item.LastPlayedKind = kind;
         _ = _store.SaveAsync();
@@ -910,7 +910,7 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         bool play,
         bool forceStream)
     {
-        SetPlayerCore(result.Title, result.DetailText, result.Id, kind);
+        SetPlayerCore(result.Title, result.DetailText, result.Id, kind, result.ThumbnailUrl);
         PlayingItem = offline;
         if (offline is not null)
         {
@@ -951,7 +951,7 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
             ? MediaKind.Video
             : item.HasVideoFile || item.Kind == MediaKind.Video ? MediaKind.Video : MediaKind.Audio;
 
-        SetPlayerCore(item.Title, BuildItemSubtitle(item), item.Id, kind);
+        SetPlayerCore(item.Title, BuildItemSubtitle(item), item.Id, kind, item.ThumbnailUri);
         PlayingItem = item;
 
         if (!CanStream)
@@ -1071,13 +1071,15 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
     }
 
     /// <summary>Resets the player header/source fields without touching the selection.</summary>
-    private void SetPlayerCore(string title, string? subtitle, string? videoId, MediaKind kind)
+    private void SetPlayerCore(string title, string? subtitle, string? videoId, MediaKind kind, string? thumbnailUri = null)
     {
         StopStreaming();
         PlayerTitle = title;
         PlayerSubtitle = subtitle;
         PlayerVideoId = videoId;
         PlayerKind = kind;
+        PlayerThumbnailUri = thumbnailUri;
+        OnPropertyChanged(nameof(PlayerThumbnailUri));
         PlayerStreamError = null;
         PlayerStreamStatus = null;
         PlayerIsStreamLoading = false;
@@ -1121,6 +1123,8 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         PlayerTitle = null;
         PlayerSubtitle = null;
         PlayerVideoId = null;
+        PlayerThumbnailUri = null;
+        OnPropertyChanged(nameof(PlayerThumbnailUri));
         PlayerStreamError = null;
     }
 
@@ -1160,11 +1164,37 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         return Task.CompletedTask;
     }
 
+    /// <summary>Pluggable delete-confirmation hook (wired by MainPage in its constructor):
+    /// when set, deleting an item first asks through this and proceeds only on confirmation
+    /// (the consequence-named ContentDialog lives in the UI layer, not the VM — same
+    /// pluggable-hook pattern as LibraryItem.PostToUi).</summary>
+    public static Func<string, Task<bool>>? DeleteConfirmationHook { get; set; }
+
     /// <summary>Deletes the selected item. The index entry is always removed; the media on disk is
     /// deleted (plus any emptied folders) unless the delete-mode preference keeps files.</summary>
-    private async Task DeleteSelectedAsync()
+    private Task DeleteSelectedAsync() => DeleteItemAsync(SelectedItem);
+
+    /// <summary>Row-menu delete: confirms through the hook when the delete mode removes files,
+    /// then deletes the given item (not necessarily the selected one).</summary>
+    private async Task DeleteForRowAsync(object? parameter)
     {
-        var item = SelectedItem;
+        if (parameter is not LibraryItem item)
+        {
+            return;
+        }
+
+        if (PreferencesService.GetDeleteMode() == DeleteMode.DeleteFiles
+            && DeleteConfirmationHook is not null
+            && !await DeleteConfirmationHook(item.Title))
+        {
+            return;
+        }
+
+        await DeleteItemAsync(item);
+    }
+
+    private async Task DeleteItemAsync(LibraryItem? item)
+    {
         if (item is null)
         {
             return;
@@ -1191,9 +1221,27 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         {
             ClosePlayer();
         }
-        SelectedItem = null;
+
+        if (ReferenceEquals(SelectedItem, item))
+        {
+            SelectedItem = null;
+        }
+
         RefreshItems();
         UpdateSelectedFileMissing();
+    }
+
+    /// <summary>Row-menu download: selects the row's item first (the queue keys off the
+    /// selection), then queues it in the given format regardless of the global toggle.</summary>
+    private Task DownloadForRowAsync(object? parameter, MediaKind kind)
+    {
+        if (parameter is LibraryItem item)
+        {
+            SelectedItem = item;
+            return DownloadSelectedAsAsync(kind);
+        }
+
+        return Task.CompletedTask;
     }
 
 

@@ -172,6 +172,17 @@ public partial class App : Application
         MainWindowInstance = MainWindow;
         Host = builder.Build();
 
+        // Row-menu commands for the library row template (App.xaml LibraryItemTemplate):
+        // that template's XAML is parsed at InitializeComponent — before any VM exists — so
+        // its MenuFlyout items bind through DynamicResource. Register the command objects
+        // here so they resolve when a row is instantiated.
+        var libraryVmForRows = Host.Services.GetRequiredService<ViewModels.LibraryViewModel>();
+        Resources["VpRowPlayCommand"] = libraryVmForRows.PlayItemCommand;
+        Resources["VpRowDownloadAudioCommand"] = libraryVmForRows.DownloadItemAudioCommand;
+        Resources["VpRowDownloadVideoCommand"] = libraryVmForRows.DownloadItemVideoCommand;
+        Resources["VpRowOpenFolderCommand"] = libraryVmForRows.OpenFolderItemCommand;
+        Resources["VpRowDeleteCommand"] = libraryVmForRows.DeleteItemCommand;
+
         // The LibraryItem model is compiled standalone by the test project (no App
         // reference), so it cannot reach the dispatcher directly. Wire its
         // change-notification marshal to the UI thread here: worker threads mutate

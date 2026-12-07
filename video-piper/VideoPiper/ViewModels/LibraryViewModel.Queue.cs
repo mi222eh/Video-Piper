@@ -106,6 +106,31 @@ public sealed partial class LibraryViewModel
     public ICommand ClearErrorCommand => _clearErrorCommand;
     public ICommand SelectSectionCommand => _selectSectionCommand;
     public ICommand ExecuteSearchCommand => _executeSearchCommand;
+
+    // Row-menu commands (the ⋯ menu on library rows, App.xaml LibraryItemTemplate —
+    // resolved there via DynamicResource keys registered in App.OnLaunched). Lazily
+    // built so the VM constructor stays untouched; predicates gate on the row item.
+    private ParameterizedRelayCommand? _downloadItemAudioCommand;
+    private ParameterizedRelayCommand? _downloadItemVideoCommand;
+    private ParameterizedRelayCommand? _openFolderItemCommand;
+    private ParameterizedRelayCommand? _deleteItemCommand;
+
+    public ICommand DownloadItemAudioCommand => _downloadItemAudioCommand ??= new ParameterizedRelayCommand(
+        p => DownloadForRowAsync(p, MediaKind.Audio),
+        p => p is LibraryItem i && !string.IsNullOrEmpty(i.Id));
+
+    public ICommand DownloadItemVideoCommand => _downloadItemVideoCommand ??= new ParameterizedRelayCommand(
+        p => DownloadForRowAsync(p, MediaKind.Video),
+        p => p is LibraryItem i && !string.IsNullOrEmpty(i.Id));
+
+    public ICommand OpenFolderItemCommand => _openFolderItemCommand ??= new ParameterizedRelayCommand(
+        p => OpenFolderItem(p as LibraryItem),
+        p => p is LibraryItem);
+
+    public ICommand DeleteItemCommand => _deleteItemCommand ??= new ParameterizedRelayCommand(
+        p => DeleteForRowAsync(p),
+        p => p is LibraryItem);
+
     public ICommand RetryFailedCommand => _retryFailedCommand;
     public ICommand ClearQueueCommand => _clearQueueCommand;
     public ICommand ClearFinishedQueueEntriesCommand => _clearFinishedQueueEntriesCommand;
@@ -355,6 +380,9 @@ public sealed partial class LibraryViewModel
         get => _playerSubtitle;
         private set => Set(ref _playerSubtitle, value);
     }
+
+    /// <summary>Thumbnail URI of the item loaded in the player — the player bar's mini thumb.</summary>
+    public string? PlayerThumbnailUri { get; private set; }
 
     /// <summary>The YouTube id behind the player, when known (needed for streaming/format switching).</summary>
     public string? PlayerVideoId
