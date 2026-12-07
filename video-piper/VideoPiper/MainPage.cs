@@ -288,8 +288,15 @@ public sealed partial class MainPage : Page
             {
                 _rootGrid.ColumnDefinitions[2].Width = new GridLength(360);
             }
-            // Restore the mode views' visibility (SyncModeViews will re-apply the correct
-            // one; here we just un-collapse so the next SyncModeViews isn't fighting us).
+            // The mode views were collapsed when the stage moved into the content
+            // column; restore them exactly as SyncModeViews would set them for the
+            // current shell state. Exit paths that reach this branch directly
+            // (Tillbaka toggle, nav-rail exit, player cleared) never run
+            // SyncModeViews themselves, so without this the content region stays
+            // blank after leaving theater mode (#86). Re-entry is safe: the stage
+            // is already back in the stage column, so the nested SyncTheater()
+            // call finds nothing to reparent.
+            SyncModeViews();
         }
 
         // The stage is visible in both layouts (it is the hero either way); the nav rail
