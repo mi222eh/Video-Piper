@@ -26,6 +26,9 @@ public sealed partial class MainPage : Page
     private readonly CdBurnViewModel _burnVm;
     // Not readonly: assigned when the library view is first built (lazy mode init, #40).
     private TextBox? _searchBox;
+    // Collection ListView (held so the browse list/grid toggle can swap its template +
+    // items panel in code — D1: no markup games).
+    private ListView? _libraryListView;
     // App-update banner state (built once from the SettingsViewModel).
     private Border? _updateBanner;
     private bool _updateBannerDismissed;
@@ -989,7 +992,7 @@ public sealed partial class MainPage : Page
             );
     }
 
-    private static Grid BuildLibraryView(LibraryViewModel vm, out TextBox searchBox)
+    private Grid BuildLibraryView(LibraryViewModel vm, out TextBox searchBox)
     {
         // Studio Black: no left sidebar — the section chips live in the collection
         // header and the folder box in the header row; the browse area is full width.
@@ -1003,7 +1006,7 @@ public sealed partial class MainPage : Page
         return rootGrid;
     }
 
-    private static Grid BuildLibraryMainContent(LibraryViewModel vm, out TextBox searchBox)
+    private Grid BuildLibraryMainContent(LibraryViewModel vm, out TextBox searchBox)
     {
         // Studio Black: the browse area is the hero (full width); the player lives in
         // the persistent right-column stage, so the bottom band only carries the
@@ -1496,7 +1499,7 @@ public sealed partial class MainPage : Page
     /// Videofiler / Misslyckades, with counts) on the left, the retry CTA + sort +
     /// filter + library-folder chip on the right. Replaces the old 230px sidebar.
     /// </summary>
-    private static Grid BuildCollectionHeader(LibraryViewModel vm)
+    private Grid BuildCollectionHeader(LibraryViewModel vm)
     {
         var localFilterBox = new TextBox()
             .PlaceholderText("Filtrera...")
@@ -1711,12 +1714,49 @@ public sealed partial class MainPage : Page
 
                         localFilterBox.Grid(column: 3),
 
-                        folderChip.Grid(column: 4)
+                        new StackPanel()
+                            .Grid(column: 4)
+                            .Orientation(Orientation.Horizontal)
+                            .Spacing(4)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Children(
+                                folderChip,
+                                WithTip(
+                                    new Button()
+                                        .MinHeight(32) // target size: compact tier (a11y #54)
+                                        .MinWidth(32)
+                                        .Padding(new Thickness(8, 6, 8, 6))
+                                        .CornerRadius(new CornerRadius(6))
+                                        .VerticalAlignment(VerticalAlignment.Center)
+                                        .Command(new RelayCommand(() => { vm.GridBrowse = !vm.GridBrowse; ApplyBrowseMode(vm); return Task.CompletedTask; }))
+                                        .Content(new FontIcon()
+                                            .FontSize(14)
+                                            .Glyph(x => x.Binding(() => vm.GridBrowse).Convert(g => g ? "\uE8FD" : "\uE80D")))
+                                    , "Byt listningsläge (rutor / lista)")
+                            )
                     )
             );
     }
 
-    private static Grid BuildCollectionListArea(LibraryViewModel vm)
+
+    /// <summary>Swaps the collection list between row cards and the tile grid. The mode
+    /// lives on the VM (GridBrowse) so the toggle glyph can bind; the swap itself is
+    /// direct template/panel assignment (D1: code-driven, no markup visibility games).</summary>
+    private void ApplyBrowseMode(LibraryViewModel vm)
+    {
+        if (_libraryListView is null)
+        {
+            return;
+        }
+
+        _libraryListView.ItemTemplate = Application.Current.Resources[
+            vm.GridBrowse ? "LibraryTileTemplate" : "LibraryItemTemplate"] as DataTemplate;
+        _libraryListView.ItemsPanel = vm.GridBrowse
+            ? Application.Current.Resources["TileItemsPanel"] as ItemsPanelTemplate
+            : null;
+    }
+
+    private Grid BuildCollectionListArea(LibraryViewModel vm)
     {
         var libraryList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.FilteredItems))
@@ -1726,6 +1766,7 @@ public sealed partial class MainPage : Page
             // ItemClick, so clicking a row never loaded it into the player (E2E D2).
             .SelectionMode(ListViewSelectionMode.Single);
         libraryList.ItemTemplate = Application.Current.Resources["LibraryItemTemplate"] as DataTemplate;
+        _libraryListView = libraryList;
         libraryList.ItemClick += (_, e) =>
         {
             // Selecting an item only loads it into the player (no auto-play);

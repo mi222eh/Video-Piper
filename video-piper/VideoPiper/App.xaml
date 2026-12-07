@@ -146,6 +146,86 @@
             </Border>
         </DataTemplate>
 
+        <!-- Collection tile grid (YouTube/Jellyfin-style browse): thumbnail + duration chip,
+             title, meta row with the kind chip and the row-actions menu. Same commands as the
+             list row (StaticResource keys registered in App.OnLaunched before any row exists). -->
+        <ItemsPanelTemplate x:Key="TileItemsPanel">
+            <VariableSizedWrapGrid Orientation="Horizontal" ItemWidth="244" ItemHeight="212" Margin="0,0,8,8"/>
+        </ItemsPanelTemplate>
+
+        <DataTemplate x:Key="LibraryTileTemplate">
+            <Border Padding="0" CornerRadius="8"
+                    Background="{ThemeResource VpSurfaceBrush}"
+                    BorderBrush="{ThemeResource VpSurfaceStrokeBrush}"
+                    BorderThickness="1" AutomationProperties.Name="{Binding Converter={StaticResource RowName}}">
+                <Grid RowSpacing="4">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Thumbnail (cached offline when available) with glyph fallback + duration chip -->
+                    <Border Grid.Row="0" Height="120" CornerRadius="8,8,0,0"
+                            Background="{ThemeResource VpSurfaceAltBrush}"
+                            VerticalAlignment="Top">
+                        <Grid>
+                            <FontIcon FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Foreground="{ThemeResource VpAccentBrush}"
+                                      Glyph="{Binding IconGlyph}"/>
+                            <Image Stretch="UniformToFill"
+                                   Source="{Binding ThumbnailUri, Converter={StaticResource StringToImageSource}}"/>
+                            <Border HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                    Margin="0,0,6,6" Padding="6,2,6,2" CornerRadius="4"
+                                    Background="#99000000">
+                                <TextBlock Text="{Binding DurationFormatted}" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="White"/>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- Title + meta (kind chip, duration, row actions) -->
+                    <Grid Grid.Row="1" ColumnSpacing="8" Margin="10,4,6,8"
+                          ColumnDefinitions="Auto,*,Auto">
+                        <Border Grid.Column="0" Padding="6,2,6,2" CornerRadius="4"
+                                Background="{ThemeResource VpSurfaceAltBrush}"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{Binding KindLabel}" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{ThemeResource VpTextSecondaryBrush}"/>
+                        </Border>
+                        <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="14" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"
+                                   VerticalAlignment="Center"/>
+                        <Button Grid.Column="2" MinWidth="32" Height="32" Padding="6,4,6,4"
+                                CornerRadius="6" VerticalAlignment="Center"
+                                Background="Transparent" BorderThickness="0"
+                                ToolTipService.ToolTip="Åtgärder" AutomationProperties.Name="Åtgärder för raden">
+                            <FontIcon FontSize="14" Glyph="&#xE712;"/>
+                            <Button.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutItem Text="Spela"
+                                                    Command="{StaticResource VpRowPlayCommand}"
+                                                    CommandParameter="{Binding}"/>
+                                    <MenuFlyoutItem Text="Ladda ner som MP3"
+                                                    Command="{StaticResource VpRowDownloadAudioCommand}"
+                                                    CommandParameter="{Binding}"/>
+                                    <MenuFlyoutItem Text="Ladda ner som MP4"
+                                                    Command="{StaticResource VpRowDownloadVideoCommand}"
+                                                    CommandParameter="{Binding}"/>
+                                    <MenuFlyoutItem Text="Öppna mapp"
+                                                    Command="{StaticResource VpRowOpenFolderCommand}"
+                                                    CommandParameter="{Binding}"/>
+                                    <MenuFlyoutSeparator/>
+                                    <MenuFlyoutItem Text="Ta bort"
+                                                    Command="{StaticResource VpRowDeleteCommand}"
+                                                    CommandParameter="{Binding}"/>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </Grid>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
         <!-- Search result row: 120×68 thumbnail, title + meta, chevron (row click opens the media page). -->
         <DataTemplate x:Key="SearchResultTemplate">
             <Border Margin="0,4,0,4" Padding="12,10,12,10" CornerRadius="8"
