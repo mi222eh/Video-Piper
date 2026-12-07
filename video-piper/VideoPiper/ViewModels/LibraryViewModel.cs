@@ -237,6 +237,23 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         }
     }
 
+    private bool _gridBrowse;
+
+    /// <summary>Browse presentation for the collection list: false = row cards (default),
+    /// true = the tile grid (GridView). Toggled by the header's list/grid button; the
+    /// page swaps the two controls' visibility on change.</summary>
+    public bool GridBrowse
+    {
+        get => _gridBrowse;
+        set
+        {
+            if (Set(ref _gridBrowse, value))
+            {
+                OnPropertyChanged(nameof(GridBrowse));
+            }
+        }
+    }
+
     public bool IsSearching
     {
         get => _isSearching;

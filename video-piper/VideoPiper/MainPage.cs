@@ -26,6 +26,11 @@ public sealed partial class MainPage : Page
     private readonly CdBurnViewModel _burnVm;
     // Not readonly: assigned when the library view is first built (lazy mode init, #40).
     private TextBox? _searchBox;
+    // Collection list + tile grid (grid mode) and the settings section index. The
+    // list/grid toggle swaps their visibility in code (D1: no markup visibility games).
+    private ListView? _libraryList;
+    private GridView? _gridView;
+    private int _settingsSection;
     // App-update banner state (built once from the SettingsViewModel).
     private Border? _updateBanner;
     private bool _updateBannerDismissed;
@@ -989,7 +994,7 @@ public sealed partial class MainPage : Page
             );
     }
 
-    private static Grid BuildLibraryView(LibraryViewModel vm, out TextBox searchBox)
+    private Grid BuildLibraryView(LibraryViewModel vm, out TextBox searchBox)
     {
         // Studio Black: no left sidebar — the section chips live in the collection
         // header and the folder box in the header row; the browse area is full width.
@@ -1003,7 +1008,7 @@ public sealed partial class MainPage : Page
         return rootGrid;
     }
 
-    private static Grid BuildLibraryMainContent(LibraryViewModel vm, out TextBox searchBox)
+    private Grid BuildLibraryMainContent(LibraryViewModel vm, out TextBox searchBox)
     {
         // Studio Black: the browse area is the hero (full width); the player lives in
         // the persistent right-column stage, so the bottom band only carries the
@@ -1496,7 +1501,7 @@ public sealed partial class MainPage : Page
     /// Videofiler / Misslyckades, with counts) on the left, the retry CTA + sort +
     /// filter + library-folder chip on the right. Replaces the old 230px sidebar.
     /// </summary>
-    private static Grid BuildCollectionHeader(LibraryViewModel vm)
+    private Grid BuildCollectionHeader(LibraryViewModel vm)
     {
         var localFilterBox = new TextBox()
             .PlaceholderText("Filtrera...")
@@ -1711,12 +1716,46 @@ public sealed partial class MainPage : Page
 
                         localFilterBox.Grid(column: 3),
 
-                        folderChip.Grid(column: 4)
+                        new StackPanel()
+                            .Grid(column: 4)
+                            .Orientation(Orientation.Horizontal)
+                            .Spacing(4)
+                            .VerticalAlignment(VerticalAlignment.Center)
+                            .Children(
+                                folderChip,
+                                WithTip(
+                                    new Button()
+                                        .MinHeight(32) // target size: compact tier (a11y #54)
+                                        .MinWidth(32)
+                                        .Padding(new Thickness(8, 6, 8, 6))
+                                        .CornerRadius(new CornerRadius(6))
+                                        .VerticalAlignment(VerticalAlignment.Center)
+                                        .Command(new RelayCommand(() => { vm.GridBrowse = !vm.GridBrowse; ApplyBrowseMode(vm); return Task.CompletedTask; }))
+                                        .Content(new FontIcon()
+                                            .FontSize(14)
+                                            .Glyph(x => x.Binding(() => vm.GridBrowse).Convert(g => g ? "\uE8FD" : "\uE80D"))),
+                                    "Byt listningsläge (rutor / lista)")
+                            )
                     )
             );
     }
 
-    private static Grid BuildCollectionListArea(LibraryViewModel vm)
+
+    /// <summary>Swaps the collection between row cards (ListView) and the tile grid
+    /// (GridView). The mode lives on the VM (GridBrowse) so the toggle glyph binds;
+    /// the swap is direct visibility assignment (D1: code-driven).</summary>
+    private void ApplyBrowseMode(LibraryViewModel vm)
+    {
+        if (_libraryList is null || _gridView is null)
+        {
+            return;
+        }
+
+        _libraryList.Visibility = vm.GridBrowse ? Visibility.Collapsed : Visibility.Visible;
+        _gridView.Visibility = vm.GridBrowse ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private Grid BuildCollectionListArea(LibraryViewModel vm)
     {
         var libraryList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.FilteredItems))
@@ -1735,6 +1774,28 @@ public sealed partial class MainPage : Page
                 vm.SelectedItem = item;
             }
         };
+
+        // Tile grid mode: GridView (WinUI-native virtualizing grid whose default items
+        // panel wraps). The VariableSizedWrapGrid/WrapGrid panel family is what silently
+        // killed the app in the first phase-3 attempt (D3 family), so the wrap comes from
+        // GridView itself, never from an ItemsPanelTemplate override.
+        var gridView = new GridView()
+            .ItemsSource(x => x.Binding(() => vm.FilteredItems))
+            .SelectedItem(x => x.Binding(() => vm.SelectedItem).TwoWay())
+            .IsItemClickEnabled(true)
+            // Single (not None): ItemClick only fires in a selection mode (E2E D2).
+            .SelectionMode(ListViewSelectionMode.Single)
+            .Visibility(Visibility.Collapsed);
+        gridView.ItemTemplate = Application.Current.Resources["LibraryTileTemplate"] as DataTemplate;
+        gridView.ItemClick += (_, e) =>
+        {
+            if (e.ClickedItem is LibraryItem item)
+            {
+                vm.SelectedItem = item;
+            }
+        };
+        _libraryList = libraryList;
+        _gridView = gridView;
 
         // Search CTA (hidden in the failed section, which offers a retry instead)
         var emptySearchCta = new Button()
@@ -1817,7 +1878,8 @@ public sealed partial class MainPage : Page
             .Children(
                 noRootCard,
                 emptyCollection,
-                libraryList
+                libraryList,
+                gridView
             );
     }
 
@@ -3329,11 +3391,90 @@ public sealed partial class MainPage : Page
                     )
             );
 
+        // In-page section nav (Fluent settings-pane convention): Verktyg / Bibliotek / Om
+        // instead of five cards in one scroll. Code-driven visibility + tint (D1).
+        var toolsStack = new StackPanel()
+            .Spacing(12)
+            .Children(BuildToolCard(vm.YtDlp), BuildToolCard(vm.Ffmpeg), BuildAppUpdateCard(vm), BuildUpdateBanner());
+        var libraryStack = new StackPanel()
+            .Spacing(12)
+            .Children(BuildLibrarySettingsCard(vm));
+        var aboutStack = new StackPanel()
+            .Spacing(12)
+            .Children(
+                new Border()
+                    .CornerRadius(new CornerRadius(10))
+                    .Padding(new Thickness(12, 10, 12, 10))
+                    .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
+                    .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
+                    .BorderThickness(new Thickness(1))
+                    .Child(
+                        new StackPanel()
+                            .Spacing(4)
+                            .Children(
+                                new TextBlock().Text("Om").FontSize(14).FontWeight(FontWeights.SemiBold),
+                                new TextBlock()
+                                    .Text("Video Piper hämtar, sorterar och spelar media via sina egna binärfiler (yt-dlp, ffmpeg). Appens egen uppdatering kontrolleras en gång per dag i bakgrunden.")
+                                    .FontSize(12)
+                                    .TextWrapping(TextWrapping.Wrap)
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
+                                new TextBlock()
+                                    .Text(x => x.Binding(() => vm.AppInstalledText))
+                                    .FontSize(12)
+                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                            )
+                    ));
+
+        var stacks = new[] { toolsStack, libraryStack, aboutStack };
+        var sectionNames = new[] { "Verktyg", "Bibliotek", "Om" };
+        var sectionButtons = new Button[sectionNames.Length];
+        for (var i = 0; i < sectionNames.Length; i++)
+        {
+            var index = i;
+            sectionButtons[i] = new Button()
+                .MinHeight(40) // target size: default tier (a11y #54)
+                .Padding(new Thickness(12, 8, 12, 8))
+                .CornerRadius(new CornerRadius(6))
+                .HorizontalContentAlignment(HorizontalAlignment.Left)
+                .Command(new RelayCommand(() => { _settingsSection = index; SyncSettingsSection(); return Task.CompletedTask; }))
+                .Content(new TextBlock().Text(sectionNames[i]).FontSize(14).FontWeight(FontWeights.SemiBold));
+        }
+
+        void SyncSettingsSection()
+        {
+            for (var i = 0; i < stacks.Length; i++)
+            {
+                stacks[i].Visibility = i == _settingsSection ? Visibility.Visible : Visibility.Collapsed;
+                sectionButtons[i].Background = i == _settingsSection
+                    ? BrushFromResource("VpAccentBgBrush", VpColors.AccentTint(0x22))
+                    : new SolidColorBrush(Colors.Transparent);
+            }
+        }
+
+        SyncSettingsSection();
+
         return new Grid()
             .DataContext(vm)
             .Padding(new Thickness(24, 8, 24, 16))
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = GridLength.Auto },
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
+            )
+            .ColumnSpacing(16)
+            .RowDefinitions(
+                new RowDefinition { Height = GridLength.Auto },
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }
+            )
             .Children(
+                header.Grid(row: 0, column: 0, columnSpan: 2),
+                new StackPanel()
+                    .Grid(row: 1, column: 0)
+                    .Width(160)
+                    .Spacing(4)
+                    .VerticalAlignment(VerticalAlignment.Top)
+                    .Children(sectionButtons),
                 new ScrollViewer()
+                    .Grid(row: 1, column: 1)
                     .VerticalScrollBarVisibility(ScrollBarVisibility.Auto)
                     .HorizontalScrollBarVisibility(ScrollBarVisibility.Disabled)
                     .Content(
@@ -3341,16 +3482,9 @@ public sealed partial class MainPage : Page
                             .MaxWidth(640)
                             .HorizontalAlignment(HorizontalAlignment.Center)
                             .VerticalAlignment(VerticalAlignment.Top)
-                            .Padding(new Thickness(0, 16, 0, 16))
+                            .Padding(new Thickness(0, 0, 0, 16))
                             .Spacing(12)
-                            .Children(
-                                header,
-                                BuildToolCard(vm.YtDlp),
-                                BuildToolCard(vm.Ffmpeg),
-                                BuildAppUpdateCard(vm),
-                                BuildUpdateBanner(),
-                                BuildLibrarySettingsCard(vm)
-                            )
+                            .Children(stacks)
                     )
             );
     }
