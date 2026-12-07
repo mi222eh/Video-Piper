@@ -514,7 +514,10 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
                     case AppUpdateCheckResult.Error:
                         AppHasUpdate = false;
-                        AppCheckStatus = interactive ? "Kunde inte kontrollera uppdateringar." : null;
+                        // Show the real reason on a manual check so a future feed
+                        // problem is diagnosable; keep the startup check silent.
+                        var detail = (_appUpdateService as AppUpdateService)?.LastError;
+                        AppCheckStatus = interactive ? (detail ?? "Uppdateringskontroll misslyckades.") : null;
                         OnPropertyChanged(nameof(AppUpdateText));
                         break;
 
@@ -527,14 +530,18 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 }
             });
         }
-        catch
+        catch (Exception ex)
         {
+            Log.For(typeof(SettingsViewModel)).LogError(ex, "Uppdateringskontroll misslyckades");
             OnUi(() =>
             {
                 AppBusy = false;
                 if (interactive)
                 {
-                    AppCheckStatus = "Kunde inte kontrollera uppdateringar.";
+                    var detail = (_appUpdateService as AppUpdateService)?.LastError ?? ex.Message.Trim();
+                    AppCheckStatus = string.IsNullOrEmpty(detail)
+                        ? "Uppdateringskontroll misslyckades."
+                        : $"Uppdateringskontroll misslyckades: {detail}";
                 }
             });
         }
@@ -554,6 +561,23 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             AppCheckStatus = "Uppdaterar... Appen startar om när den är klar.";
         });
 
+        // Surface Velopack download progress in the status line (poll — the
+        // service reports on its own download thread).
+        using var progressCts = new CancellationTokenSource();
+        var progressTask = Task.Run(async () =>
+        {
+            while (!progressCts.IsCancellationRequested)
+            {
+                var pct = (_appUpdateService as AppUpdateService)?.LastProgress;
+                if (pct is int p)
+                {
+                    OnUi(() => AppCheckStatus = $"Laddar ner Uppdatering {p}%...");
+                }
+
+                await Task.Delay(250, progressCts.Token).ConfigureAwait(false);
+            }
+        }, CancellationToken.None);
+
         try
         {
             await _appUpdateService.ApplyUpdateAsync();
@@ -566,6 +590,17 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 AppBusy = false;
                 AppCheckStatus = "Uppdateringen misslyckades.";
             });
+        }
+        finally
+        {
+            progressCts.Cancel();
+            try
+            {
+                await progressTask;
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
     }
 

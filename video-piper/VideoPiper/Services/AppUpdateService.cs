@@ -59,11 +59,16 @@ public sealed class AppUpdateService : IAppUpdateService
     public const string AppId = "VideoPiper";
 
     /// <summary>
-    /// Velopack update source: the GitHub Releases feed. When a release is uploaded
-    /// (build_installer.py --upload), the feed is <c>releases.win.json</c> on the repo
-    /// — the same URL the Velopack-installed app uses for its own updates.
+    /// Velopack update source: the GitHub Releases feed directory. The app is
+    /// installed through Velopack, which checks this feed for its own updates.
+    /// Velopack treats this URL as a base directory: it appends the feed file
+    /// name (<c>releases.win.json</c>) to it, so the constant must NOT already
+    /// end with the file name (doing so yields a doubled, 404-ing URL).
+    /// When a release is uploaded (build_installer.py --upload), the feed file
+    /// lands at <c>.../download/win/releases.win.json</c> — the URL Velopack
+    /// builds from this base.
     /// </summary>
-    public static string FeedUrl { get; set; } = "https://github.com/mi222eh/Video-Piper/releases/download/win/releases.win.json";
+    public static string FeedUrl { get; set; } = "https://github.com/mi222eh/Video-Piper/releases/download/win/";
 
 #if WINDOWS
     private static readonly IVelopackLocator Locator = Velopack.Locators.VelopackLocator.CreateDefaultForPlatform(new Velopack.Locators.DefaultProcessImpl(new Velopack.Logging.NullVelopackLogger()), new Velopack.Logging.NullVelopackLogger());
@@ -95,11 +100,15 @@ public sealed class AppUpdateService : IAppUpdateService
             }
 
             LatestVersion = info.TargetFullRelease?.Version?.ToString();
+            LastError = null;
+            LastErrorDetail = null;
             return AppUpdateCheckResult.UpdateAvailable;
         }
         catch (Exception ex)
         {
             Log.For(typeof(AppUpdateService)).LogError(ex, "Uppdateringskontroll misslyckades");
+            LastError = BuildUserMessage(ex);
+            LastErrorDetail = ex;
             return AppUpdateCheckResult.Error;
         }
 #else
@@ -109,6 +118,23 @@ public sealed class AppUpdateService : IAppUpdateService
 
     /// <summary>The version found by the last <see cref="CheckAsync"/> (null until an update is found).</summary>
     public string? LatestVersion { get; private set; }
+
+    /// <summary>
+    /// Set when the last <see cref="CheckAsync"/> failed: a Swedish message for
+    /// the UI (known error classes are mapped, everything else falls back to the
+    /// raw exception text), plus the raw exception for logging. Null after a
+    /// successful check.
+    /// </summary>
+    public string? LastError { get; private set; }
+
+    /// <summary>The raw exception behind <see cref="LastError"/> (null when no check failed).</summary>
+    public Exception? LastErrorDetail { get; private set; }
+
+    /// <summary>
+    /// Download progress (0–100) of the last <see cref="ApplyUpdateAsync"/> call;
+    /// null when no download has started. Updated on a background thread.
+    /// </summary>
+    public int? LastProgress { get; private set; }
 
     /// <summary>
     /// Applies the update found by the last check and restarts the app. Throws when no
@@ -130,11 +156,34 @@ public sealed class AppUpdateService : IAppUpdateService
             throw new InvalidOperationException("Ingen uppdatering hittades.");
         }
 
-        await manager.DownloadUpdatesAsync(info, _ => { });
+        await manager.DownloadUpdatesAsync(info, pct =>
+        {
+            LastProgress = Math.Clamp(pct, 0, 100);
+        });
         manager.ApplyUpdatesAndRestart(info.TargetFullRelease, Array.Empty<string>());
 #else
         await Task.CompletedTask;
         throw new InvalidOperationException("Uppdatering stöds inte på den här plattformen.");
 #endif
+    }
+
+    /// <summary>
+    /// Builds a Swedish, user-facing message for a failed check. Mapped (known)
+    /// error classes get their Swedish message; anything else (feed/parse/HTTP
+    /// failures — including a malformed feed) falls back to the trimmed
+    /// exception text so a future feed problem is diagnosable instead of silent.
+    /// </summary>
+    private static string BuildUserMessage(Exception ex)
+    {
+        var mapped = UiErrors.FromException(ex, "okänt fel");
+        if (mapped != "okänt fel")
+        {
+            return mapped;
+        }
+
+        var message = ex.Message.Trim();
+        return string.IsNullOrEmpty(message)
+            ? "Uppdateringskontroll misslyckades."
+            : $"Uppdateringskontroll misslyckades: {message}";
     }
 }
