@@ -33,6 +33,13 @@ public sealed partial class MainPage : Page
     // SyncQueueDrawer toggle their visibility with the active mode).
     private readonly Border _playerStage;
     private readonly Grid _queueDrawerHost;
+    // Theater mode (video-hero): the player stage expands to fill the content region
+    // while watching, and the browse content collapses. Driven entirely from code
+    // (SyncTheater) — never a markup visibility binding (E2E D1 lesson).
+    private bool _theaterMode;
+    private Grid? _contentColumn;
+    private Button? _theaterToggleButton;
+    private Grid? _rootGrid;
 
 
     public MainPage()
@@ -60,7 +67,7 @@ public sealed partial class MainPage : Page
         // (top) + the mode views (center) + the persistent player stage (right column)
         // + the queue drawer (overlay). SyncModeViews / SyncPlayerStage / SyncQueueDrawer
         // keep the stage and drawer in sync with the active mode.
-        _playerStage = BuildPlayerStage(_libraryVm);
+        _playerStage = BuildPlayerStage(_libraryVm, ExitTheater);
         _queueDrawerHost = new Grid();
 
         var viewHost = new Grid()
@@ -88,6 +95,8 @@ public sealed partial class MainPage : Page
                 _playerStage.Grid(row: 1, column: 2),
                 _queueDrawerHost.Grid(row: 1, column: 1)
             );
+        _contentColumn = viewHost;
+        _rootGrid = root;
 
         this
             .Background(ThemeResource.Get<Brush>("VpBgBrush"))
@@ -128,6 +137,14 @@ public sealed partial class MainPage : Page
         SyncModeViews();
         _shell.PropertyChanged += OnShellPropertyChanged;
         _libraryVm.PropertyChanged += OnLibraryVmPropertyChanged;
+        // Theater mode: entering playback (any Spela action raises PlaybackRequested)
+        // expands the player to the main screen area. The docked TryPlay wiring stays
+        // inside BuildPlayerStage; this handler only flips the layout flag.
+        _libraryVm.PlaybackRequested += () =>
+        {
+            _theaterMode = true;
+            App.PostToUiThread(SyncTheater);
+        };
 
         // MainViewModel's init stays eager: it applies the persisted theme,
         // which must be in place before any view is shown. The library and
@@ -145,6 +162,11 @@ public sealed partial class MainPage : Page
     {
         if (e.PropertyName is nameof(ShellViewModel.IsSimple) or nameof(ShellViewModel.IsLibrary) or nameof(ShellViewModel.IsBurn) or nameof(ShellViewModel.SettingsOpen))
         {
+            // Leaving library mode (or opening settings) always exits theater.
+            if (!_shell.IsLibrary || _shell.SettingsOpen)
+            {
+                _theaterMode = false;
+            }
             SyncModeViews();
         }
     }
@@ -156,6 +178,16 @@ public sealed partial class MainPage : Page
         if (e.PropertyName is nameof(LibraryViewModel.HasQueueEntries) or nameof(LibraryViewModel.QueuePanelOpen))
         {
             SyncQueueDrawer();
+        }
+
+        // Theater exits when the player is cleared (close/deselect) or the source goes away.
+        if (e.PropertyName is nameof(LibraryViewModel.PlayerTitle) or nameof(LibraryViewModel.PlayerSourceUri))
+        {
+            if (!_libraryVm.IsPlayerVisible)
+            {
+                _theaterMode = false;
+            }
+            SyncTheater();
         }
     }
 
@@ -169,6 +201,7 @@ public sealed partial class MainPage : Page
             _burnView.Visibility = Visibility.Collapsed;
             _settingsView.Visibility = Visibility.Visible;
             SyncPlayerStage();
+            SyncTheater();
             SyncQueueDrawer();
             return;
         }
@@ -191,6 +224,7 @@ public sealed partial class MainPage : Page
         _burnView.Visibility = _shell.IsBurn ? Visibility.Visible : Visibility.Collapsed;
         _settingsView.Visibility = Visibility.Collapsed;
         SyncPlayerStage();
+        SyncTheater();
         SyncQueueDrawer();
     }
 
@@ -202,6 +236,90 @@ public sealed partial class MainPage : Page
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
+
+    // Theater mode: the player stage becomes the main screen area (fills the content
+    // region) and the browse content collapses. Entered automatically when playback
+    // starts (PlaybackRequested) and by the stage's "Tillbaka till biblioteket" toggle;
+    // exited when the player is closed/deselected, when the user leaves library mode,
+    // or via the toggle. The stage is reparented between the content column and the
+    // stage column so the video always dominates while watching.
+    private void SyncTheater()
+    {
+        if (_contentColumn is null || _rootGrid is null)
+        {
+            return;
+        }
+
+        // Theater only makes sense while the library mode is active and something is loaded.
+        var active = _theaterMode && _shell.IsLibrary && !_shell.SettingsOpen && _libraryVm.IsPlayerVisible;
+
+        // The stage lives in root's column 2 (the dedicated stage column) by default.
+        // In theater mode it moves INTO the content column (viewHost, root's column 1) so
+        // it fills the whole content region. The mode views inside viewHost are collapsed
+        // (not viewHost itself — the stage is now a child of viewHost and must render).
+        // Reparenting between two parents requires Remove from the old parent first
+        // (a UIElement can only have one parent).
+        var inContentColumn = _contentColumn.Children.Contains(_playerStage);
+        if (active && !inContentColumn)
+        {
+            _rootGrid.Children.Remove(_playerStage);
+            _contentColumn.Children.Add(_playerStage);
+            _playerStage.Grid(row: 0, column: 0); // viewHost has no row/col defs; fill it
+            // Collapse the mode views so only the stage shows in the content region.
+            _simpleView.Visibility = Visibility.Collapsed;
+            _libraryView.Visibility = Visibility.Collapsed;
+            _burnView.Visibility = Visibility.Collapsed;
+            _settingsView.Visibility = Visibility.Collapsed;
+            // Collapse the dedicated stage column (root column 2) so the content column
+            // (root column 1, where the stage now lives) expands to fill the width — no
+            // empty 360px gap on the right.
+            if (_rootGrid.ColumnDefinitions.Count > 2)
+            {
+                _rootGrid.ColumnDefinitions[2].Width = new GridLength(0);
+            }
+        }
+        else if (!active && inContentColumn)
+        {
+            _contentColumn.Children.Remove(_playerStage);
+            _rootGrid.Children.Add(_playerStage);
+            _playerStage.Grid(row: 1, column: 2);
+            // Restore the dedicated stage column width.
+            if (_rootGrid.ColumnDefinitions.Count > 2)
+            {
+                _rootGrid.ColumnDefinitions[2].Width = new GridLength(360);
+            }
+            // Restore the mode views' visibility (SyncModeViews will re-apply the correct
+            // one; here we just un-collapse so the next SyncModeViews isn't fighting us).
+        }
+
+        // The stage is visible in both layouts (it is the hero either way); the nav rail
+        // and title strip stay put.
+        _playerStage.Visibility = _shell.IsLibrary && !_shell.SettingsOpen
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+        // Flip the "Tillbaka" toggle: visible only while theater is active.
+        if (_theaterToggleButton is not null)
+        {
+            _theaterToggleButton.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    // Exits theater mode (used by the stage toggle + nav-rail Bibliotek + mode changes).
+    private void ExitTheater()
+    {
+        if (_theaterMode)
+        {
+            _theaterMode = false;
+            SyncTheater();
+            ExitTheaterRequested?.Invoke();
+        }
+    }
+
+    // Raised when the user clicks the stage's "Tillbaka till biblioteket" toggle or the
+    // nav-rail Bibliotek item while theater is active. BuildPlayerStage subscribes to
+    // this to flip the toggle button's visibility (theater → browse).
+    public event Action? ExitTheaterRequested;
 
     // The queue drawer overlays the content column while the queue panel is open in
     // library mode (the VM auto-closes it when every job has finished).
@@ -2066,7 +2184,7 @@ public sealed partial class MainPage : Page
     /// The four overlay states (missing file, buffering, stream error, rest state) and
     /// the pop-out pause contract are preserved from the old dock.
     /// </summary>
-    private static Border BuildPlayerStage(LibraryViewModel vm)
+    private Border BuildPlayerStage(LibraryViewModel vm, Action exitTheater)
     {
         // ── Header: title + source badge + kind switch + pop-out/close ──────────
         var closeButton = new Button()
@@ -2092,17 +2210,42 @@ public sealed partial class MainPage : Page
             );
         WithTip(popOutButton, "Öppna i eget fönster");
 #endif
+
+        // Theater toggle: "Tillbaka till biblioteket" — exits theater mode so the user
+        // can browse again. Visible only while theater is active (flipped by SyncTheater
+        // via the captured action passed to BuildPlayerStage). MinHeight 32 = compact tier.
+        var theaterToggleButton = new Button()
+            .MinHeight(32)
+            .MinWidth(32)
+            .Padding(new Thickness(8, 6, 8, 6))
+            .CornerRadius(new CornerRadius(4))
+            .Command(new RelayCommand(() => { exitTheater(); return Task.CompletedTask; }))
+            .Content(
+                new StackPanel().Orientation(Orientation.Horizontal).Spacing(4)
+                    .Children(
+                        new FontIcon().Glyph("\uE8A0").FontSize(12), // Back button glyph
+                        new TextBlock().Text("Tillbaka").FontSize(12)
+                    )
+            )
+            .Visibility(Visibility.Collapsed); // Flipped by SyncTheater via _theaterToggleButton field
+        WithTip(theaterToggleButton, "Tillbaka till biblioteket");
+        _theaterToggleButton = theaterToggleButton;
+
 #if WINDOWS
         var headerButtons = new StackPanel()
             .Orientation(Orientation.Horizontal)
             .Spacing(4)
-            .Children(popOutButton, closeButton);
+            .Children(theaterToggleButton, popOutButton, closeButton);
 #else
         var headerButtons = new StackPanel()
             .Orientation(Orientation.Horizontal)
             .Spacing(4)
-            .Children(closeButton);
+            .Children(theaterToggleButton, closeButton);
 #endif
+
+        // Theater toggle visibility: shown when PlaybackRequested fires (theater enters),
+        // hidden when exitTheater is invoked (theater exits). Both are wired above via the
+        // exitTheater callback and the PlaybackRequested subscription.
 
         var kindSwitch = new StackPanel()
             .Orientation(Orientation.Horizontal)
@@ -2813,7 +2956,7 @@ public sealed partial class MainPage : Page
     /// an accent tint + a 3px left accent bar. Every item is a real Button (keyboard
     /// + automation) with an AccessKey and a tooltip.
     /// </summary>
-    private static Border BuildNavRail(ShellViewModel shell, LibraryViewModel libraryVm)
+    private Border BuildNavRail(ShellViewModel shell, LibraryViewModel libraryVm)
     {
         Grid RailItem(string glyph, string label, string accessKey, Func<bool> isActive, Action activate)
         {
@@ -2857,8 +3000,8 @@ public sealed partial class MainPage : Page
             .Spacing(6)
             .HorizontalAlignment(HorizontalAlignment.Center)
             .Children(
-                RailItem("\uE8B7", "Bibliotek", "b", () => shell.IsLibrary && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.AllMedia; }),
-                RailItem("\uE721", "Sök", "s", () => shell.IsLibrary && libraryVm.IsSearchActive, () => { shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.YouTubeSearch; }),
+                RailItem("\uE8B7", "Bibliotek", "b", () => shell.IsLibrary && !shell.SettingsOpen, () => { ExitTheater(); shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.AllMedia; }),
+                RailItem("\uE721", "Sök", "s", () => shell.IsLibrary && libraryVm.IsSearchActive, () => { ExitTheater(); shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.YouTubeSearch; }),
                 RailItem("\uE896", "Snabb", "n", () => shell.IsSimple && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Simple); }),
                 RailItem("\uE713", "Bränn CD", "c", () => shell.IsBurn && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Burn); }),
                 RailItem("\uE7BA", "Inställningar", "i", () => shell.SettingsOpen, () => { shell.ToggleSettingsCommand.Execute(null); })
