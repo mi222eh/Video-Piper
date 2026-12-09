@@ -162,13 +162,21 @@ public sealed partial class MainPage : Page
         _shell.PropertyChanged += OnShellPropertyChanged;
         _libraryVm.PropertyChanged += OnLibraryVmPropertyChanged;
         // Theater mode (#76 video-hero): a VM "Spela" on VIDEO content expands the
-        // player to the main screen area. Audio-only playback keeps the compact bar.
-        // The docked TryPlay wiring stays inside BuildPlayer; the playback-state
-        // promotion for the bar's ▶ (which never raises PlaybackRequested) lives there.
+        // player to the main screen area. Audio-only playback keeps the compact bar —
+        // and if theater is still open from a video edition (the MP3/MP4 switch can
+        // flip the kind mid-playback), it is left here instead of playing audio
+        // inside the full-region black video host. The docked TryPlay wiring stays
+        // inside BuildPlayer; the playback-state promotion for the bar's ▶ (which
+        // never raises PlaybackRequested) lives there.
         _libraryVm.PlaybackRequested += () =>
         {
             if (_libraryVm.PlayerKind != MediaKind.Video)
             {
+                if (_theaterMode)
+                {
+                    _theaterMode = false;
+                    App.PostToUiThread(SyncTheater);
+                }
                 return;
             }
             _theaterMode = true;
@@ -2348,11 +2356,14 @@ public sealed partial class MainPage : Page
             player.Play();
         }
 
-        // Video-hero promotion (#76): playback that actually STARTS on any surface —
-        // the bar's ▶ (which never raises PlaybackRequested), a VM Spela, a stream
-        // becoming ready — reveals the video host (theater) so the video is the hero.
-        // Audio-only playback keeps the compact bar; while the pop-out window is open
-        // it owns playback, so the docked state must not steal it back.
+        // Video-hero promotion (#76): called from the playback-state hook below on
+        // every transition into Playing with video content — the bar's ▶ never raises
+        // PlaybackRequested, so the media state is the only signal covering all start
+        // paths (▶, VM Spela, stream-ready). Re-promotion is deliberate: an explicit
+        // ▶ resume after "Tillbaka" re-enters theater (the video is the hero while
+        // playing); there is no memory of a previous exit. Audio-only playback never
+        // promotes; while the pop-out window is open it owns playback, so the docked
+        // state must not steal it back.
         void PromoteVideoToTheater()
         {
             if (_theaterMode || vm.PlayerIsPopOut || vm.PlayerKind != MediaKind.Video)
@@ -2363,12 +2374,63 @@ public sealed partial class MainPage : Page
             SyncTheater();
         }
 
+        // WinUI 3 creates MediaPlayerElement.MediaPlayer lazily: it is null while the
+        // element is being built, so the old construction-time
+        // `dockedPlayer.MediaPlayer is { } x` guards silently skipped wiring the
+        // play/pause glyph, the seek labels and the #76 promotion (E2E review of
+        // 96c5ce5: ▶ played but nothing updated and theater never activated).
+        // AttachPlaybackStateHandlers is idempotent and is called from points where
+        // the player provably exists: Loaded, every MediaOpened, the ▶ click path
+        // and every player PropertyChanged. onPlaybackStateChanged is assigned by
+        // the transport section once its controls exist; the attach hook only
+        // guarantees the promotion until then.
+        bool playbackStateAttached = false;
+        bool playbackSessionAttached = false;
+        Action? onPlaybackStateChanged = null;
+        void AttachPlaybackStateHandlers()
+        {
+            if (dockedPlayer.MediaPlayer is not { } player)
+            {
+                return;
+            }
+            if (!playbackStateAttached)
+            {
+                playbackStateAttached = true;
+                // Media events can arrive on the media pipeline's thread — every UI
+                // touch (glyph, seek labels, theater promotion) must run on the UI
+                // thread (repo rule §5.1). The old dead construction-time guards never
+                // exercised this path, so the threading was never proven.
+                player.CurrentStateChanged += (_, _) =>
+                {
+                    var state = player.CurrentState;
+                    App.PostToUiThread(() =>
+                    {
+                        onPlaybackStateChanged?.Invoke();
+                        if (state == Windows.Media.Playback.MediaPlayerState.Playing)
+                        {
+                            PromoteVideoToTheater();
+                        }
+                    });
+                };
+            }
+            // PlaybackSession may only exist once a source has opened — retry on
+            // MediaOpened (and on every later call) until it attaches.
+            if (!playbackSessionAttached && player.PlaybackSession is { } session)
+            {
+                playbackSessionAttached = true;
+                session.PositionChanged += (_, _) =>
+                    App.PostToUiThread(() => onPlaybackStateChanged?.Invoke());
+            }
+        }
+
         dockedPlayer.Loaded += (_, _) =>
         {
+            AttachPlaybackStateHandlers();
             if (dockedPlayer.MediaPlayer is { } player)
             {
                 player.MediaOpened += (_, _) =>
                 {
+                    AttachPlaybackStateHandlers();
                     if (playPending)
                     {
                         App.PostToUiThread(TryPlay);
@@ -2637,13 +2699,9 @@ public sealed partial class MainPage : Page
                 : "--:--";
         }
 #if WINDOWS
-        // Event wiring is Windows-only (the Skia target has no MediaPlayer surface);
-        // the labels/glyph still initialize from the (null-safe) helpers below.
-        if (dockedPlayer.MediaPlayer is { } transportPlayer)
-        {
-            transportPlayer.CurrentStateChanged += (_, _) => UpdateSeekLabels();
-            transportPlayer.PlaybackSession.PositionChanged += (_, _) => UpdateSeekLabels();
-        }
+        // The seek labels initialize here; live updates are wired by
+        // AttachPlaybackStateHandlers (the construction-time `dockedPlayer.MediaPlayer
+        // is { } x` guard was dead — MediaPlayer is created lazily; #76 review).
         UpdateSeekLabels();
 #endif
 
@@ -2656,6 +2714,9 @@ public sealed partial class MainPage : Page
             .BorderThickness(new Thickness(0))
             .Command(new RelayCommand(() =>
             {
+                // Defensive retry: the state handlers attach at Loaded; if that ever
+                // missed, the click path (MediaPlayer provably exists here) catches it.
+                AttachPlaybackStateHandlers();
                 var player = dockedPlayer.MediaPlayer;
                 if (player is null)
                 {
@@ -2688,23 +2749,9 @@ public sealed partial class MainPage : Page
             var state = dockedPlayer.MediaPlayer?.CurrentState;
             playPauseGlyph.Glyph = state == Windows.Media.Playback.MediaPlayerState.Playing ? "\uE769" : "\uE768";
         }
-#if WINDOWS
-        if (dockedPlayer.MediaPlayer is { } glyphPlayer)
-        {
-            // The glyph tracks the playback state (the icon is the only state
-            // indicator the transport shows); the same event promotes video
-            // playback to theater (#76): any surface that starts playback —
-            // notably the bar's ▶ — makes the video the hero.
-            glyphPlayer.CurrentStateChanged += (_, _) =>
-            {
-                UpdatePlayPauseGlyph();
-                if (glyphPlayer.CurrentState == Windows.Media.Playback.MediaPlayerState.Playing)
-                {
-                    PromoteVideoToTheater();
-                }
-            };
-        }
-#endif
+        // The glyph is initialized here; live updates (and the #76 theater promotion)
+        // run through AttachPlaybackStateHandlers — the old construction-time
+        // `dockedPlayer.MediaPlayer is { } glyphPlayer` guard was dead (#76 review).
         UpdatePlayPauseGlyph();
 
         var seekSlider = new Slider()
@@ -2726,23 +2773,26 @@ public sealed partial class MainPage : Page
                 session.Position = TimeSpan.FromSeconds(Math.Clamp(seekSlider.Value, 0, session.NaturalDuration.TotalSeconds));
             }
         };
-        // Keep the thumb in sync with the playback clock while not dragging.
 #if WINDOWS
-        if (dockedPlayer.MediaPlayer is { } clockPlayer)
+        // Late-bound state updates for the attach hook (declared above): glyph +
+        // seek labels + thumb sync. This replaces the dead construction-time
+        // `dockedPlayer.MediaPlayer is { } clockPlayer` guard — MediaPlayer is
+        // created lazily and null during BuildPlayer (#76 review). Keep the thumb
+        // in sync with the playback clock while not dragging.
+        onPlaybackStateChanged = () =>
         {
-            clockPlayer.PlaybackSession.PositionChanged += (_, _) =>
+            UpdatePlayPauseGlyph();
+            UpdateSeekLabels();
+            if (!sliderDragged)
             {
-                if (!sliderDragged)
+                var session = dockedPlayer.MediaPlayer?.PlaybackSession;
+                if (session is not null && session.NaturalDuration.TotalSeconds > 0)
                 {
-                    var session = dockedPlayer.MediaPlayer?.PlaybackSession;
-                    if (session is not null && session.NaturalDuration.TotalSeconds > 0)
-                    {
-                        seekSlider.Value = session.Position.TotalSeconds;
-                        seekSlider.Maximum = session.NaturalDuration.TotalSeconds;
-                    }
+                    seekSlider.Value = session.Position.TotalSeconds;
+                    seekSlider.Maximum = session.NaturalDuration.TotalSeconds;
                 }
-            };
-        }
+            }
+        };
 #endif
 
         var seekCluster = new Grid()
@@ -3069,6 +3119,12 @@ public sealed partial class MainPage : Page
 
         vm.PropertyChanged += (_, e) =>
         {
+#if WINDOWS
+            // The player may only expose its MediaPlayer after the element is loaded
+            // and a source has been set; every player PropertyChanged is a cheap
+            // idempotent retry for the playback-state attach (#76 review).
+            AttachPlaybackStateHandlers();
+#endif
             switch (e.PropertyName)
             {
                 case nameof(LibraryViewModel.PlayerTitle):
