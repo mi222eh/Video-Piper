@@ -161,11 +161,16 @@ public sealed partial class MainPage : Page
         SyncModeViews();
         _shell.PropertyChanged += OnShellPropertyChanged;
         _libraryVm.PropertyChanged += OnLibraryVmPropertyChanged;
-        // Theater mode: entering playback (any Spela action raises PlaybackRequested)
-        // expands the player to the main screen area. The docked TryPlay wiring stays
-        // inside BuildPlayer; this handler only flips the layout flag.
+        // Theater mode (#76 video-hero): a VM "Spela" on VIDEO content expands the
+        // player to the main screen area. Audio-only playback keeps the compact bar.
+        // The docked TryPlay wiring stays inside BuildPlayer; the playback-state
+        // promotion for the bar's ▶ (which never raises PlaybackRequested) lives there.
         _libraryVm.PlaybackRequested += () =>
         {
+            if (_libraryVm.PlayerKind != MediaKind.Video)
+            {
+                return;
+            }
             _theaterMode = true;
             App.PostToUiThread(SyncTheater);
         };
@@ -230,6 +235,7 @@ public sealed partial class MainPage : Page
             or nameof(LibraryViewModel.Error)
             or nameof(LibraryViewModel.HasFailedItems)
             or nameof(LibraryViewModel.PlayerCanSwitchKind)
+            or nameof(LibraryViewModel.PlayerIsVideo)
             or nameof(LibraryViewModel.IsPlayerVisible))
         {
             SyncDockState();
@@ -307,22 +313,27 @@ public sealed partial class MainPage : Page
             : Visibility.Collapsed;
 
         // The expand button offers theater while the bar is the only player surface;
-        // while theater is active the bar's "Tillbaka" toggle takes over.
+        // while theater is active the bar's "Tillbaka" toggle takes over. It only makes
+        // sense for video (#76): audio-only playback keeps the compact bar.
         if (_theaterExpandButton is not null)
         {
             _theaterExpandButton.Visibility =
-                loaded && !_theaterActive ? Visibility.Visible : Visibility.Collapsed;
+                loaded && !_theaterActive && _libraryVm.PlayerIsVideo
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
         }
     }
 
     // Theater mode: the video host (a permanent child of the content column) fills the
     // content region and the mode views step aside; the player bar stays in the dock as
-    // the minimal transport. Entered automatically when playback starts
-    // (PlaybackRequested), by the bar's expand button, and for the missing-file prompt;
-    // exited via the "Tillbaka" toggle, the nav rail, leaving library mode / settings,
-    // or the player being cleared. G1 invariant (#86): every exit path restores the
-    // mode views — the inactive branch calls SyncModeViews exactly once per theater
-    // visit (re-entry safe: _theaterShown gates the nested call).
+    // the minimal transport. Entered for VIDEO playback (#76): a VM Spela raises
+    // PlaybackRequested, and any surface that starts playback (the bar's ▶) is promoted
+    // by the player-state hook in BuildPlayer; the bar's expand button and the
+    // missing-file prompt also enter. Audio-only playback keeps the compact bar. Exited
+    // via the "Tillbaka" toggle, the nav rail, leaving library mode / settings, or the
+    // player being cleared. G1 invariant (#86): every exit path restores the mode views
+    // — the inactive branch calls SyncModeViews exactly once per theater visit
+    // (re-entry safe: _theaterShown gates the nested call).
     private void SyncTheater()
     {
         var active = _theaterMode && _shell.IsLibrary && !_shell.SettingsOpen
@@ -2337,6 +2348,21 @@ public sealed partial class MainPage : Page
             player.Play();
         }
 
+        // Video-hero promotion (#76): playback that actually STARTS on any surface —
+        // the bar's ▶ (which never raises PlaybackRequested), a VM Spela, a stream
+        // becoming ready — reveals the video host (theater) so the video is the hero.
+        // Audio-only playback keeps the compact bar; while the pop-out window is open
+        // it owns playback, so the docked state must not steal it back.
+        void PromoteVideoToTheater()
+        {
+            if (_theaterMode || vm.PlayerIsPopOut || vm.PlayerKind != MediaKind.Video)
+            {
+                return;
+            }
+            _theaterMode = true;
+            SyncTheater();
+        }
+
         dockedPlayer.Loaded += (_, _) =>
         {
             if (dockedPlayer.MediaPlayer is { } player)
@@ -2665,7 +2691,18 @@ public sealed partial class MainPage : Page
 #if WINDOWS
         if (dockedPlayer.MediaPlayer is { } glyphPlayer)
         {
-            glyphPlayer.CurrentStateChanged += (_, _) => UpdatePlayPauseGlyph();
+            // The glyph tracks the playback state (the icon is the only state
+            // indicator the transport shows); the same event promotes video
+            // playback to theater (#76): any surface that starts playback —
+            // notably the bar's ▶ — makes the video the hero.
+            glyphPlayer.CurrentStateChanged += (_, _) =>
+            {
+                UpdatePlayPauseGlyph();
+                if (glyphPlayer.CurrentState == Windows.Media.Playback.MediaPlayerState.Playing)
+                {
+                    PromoteVideoToTheater();
+                }
+            };
         }
 #endif
         UpdatePlayPauseGlyph();
