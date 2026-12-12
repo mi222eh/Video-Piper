@@ -77,7 +77,7 @@ from velopack import (  # noqa: E402  (same-directory module)
     upload_github,
 )
 
-APP_VERSION = "3.4.0"
+APP_VERSION = "3.4.1"
 WINDOWS_TFM = "net10.0-windows10.0.26100"
 
 
