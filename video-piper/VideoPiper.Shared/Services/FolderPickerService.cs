@@ -1,4 +1,5 @@
 #if WINDOWS
+using Microsoft.UI.Xaml;
 using Windows.Storage.Pickers;
 #endif
 
@@ -11,6 +12,15 @@ namespace VideoPiper.Services;
 /// </summary>
 public static class FolderPickerService
 {
+#if WINDOWS
+    /// <summary>
+    /// Pluggable window provider: each app wires it to its own main window in
+    /// <c>App.OnLaunched</c> (the shared source has no <c>App</c> type of its own).
+    /// Null (unit tests) means the picker opens unparented.
+    /// </summary>
+    public static Func<Window?>? GetMainWindow { get; set; }
+#endif
+
     public static async Task<string?> PickFolderAsync()
     {
 #if WINDOWS
@@ -23,9 +33,9 @@ public static class FolderPickerService
             };
             picker.FileTypeFilter.Add("*");
 
-            if (App.MainWindowInstance is not null)
+            if (GetMainWindow?.Invoke() is { } window)
             {
-                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindowInstance);
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
                 if (hwnd != IntPtr.Zero)
                 {
                     WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);

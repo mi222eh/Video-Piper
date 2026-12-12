@@ -188,6 +188,8 @@ DocProject/Help/html
 
 # Click-Once directory
 publish/
+# Per-app publish output (build_installer.py / vpp publish)
+publish-*/
 
 # Publish Web Output
 *.[Pp]ublish.xml

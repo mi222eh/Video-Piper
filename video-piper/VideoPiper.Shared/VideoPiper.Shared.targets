@@ -1,0 +1,25 @@
+<Project>
+  <!--
+    Shared source folder for BOTH apps (advanced + simple): the Studio Black theme
+    plumbing, shared settings cards, shared converters and the app-layer services
+    (AppUpdateService, FolderPickerService, VpColors). Compiled directly into each
+    importing app via <Import Project="..\VideoPiper.Shared\VideoPiper.Shared.targets" />
+    — one library-free source set avoids Uno class-library Resizetizer/ResourceDictionary
+    issues and keeps the 3-project architecture clean (docs/simple-and-advanced-modes.md §4).
+
+    All shared files keep their original namespaces (VideoPiper, VideoPiper.Converters,
+    VideoPiper.Services), so existing callers resolve them unchanged. They rely on the
+    importing app's Uno.Sdk-injected global usings (Microsoft.UI.Xaml, Microsoft.UI.Xaml.Controls,
+    Microsoft.UI.Xaml.Media, System, System.Linq, System.Threading.Tasks, ...).
+
+    Requires: Microsoft.UI.Xaml types (Windows TFM) — the shared UI files are Windows-only.
+  -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)VpColors.cs" Link="Shared\VpColors.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Converters\BoolToVisibilityConverter.cs" Link="Shared\Converters\BoolToVisibilityConverter.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Services\AppUpdateService.cs" Link="Shared\Services\AppUpdateService.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Services\FolderPickerService.cs" Link="Shared\Services\FolderPickerService.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Ui\SharedThemeHelper.cs" Link="Shared\Ui\SharedThemeHelper.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Ui\SharedSettingsUi.cs" Link="Shared\Ui\SharedSettingsUi.cs" />
+  </ItemGroup>
+</Project>

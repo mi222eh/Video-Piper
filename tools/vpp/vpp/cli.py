@@ -25,9 +25,14 @@ except ImportError:
     except ImportError:
         __version__ = "0.1.0"
 
-# TFM per host OS, mirroring the conditional <TargetFrameworks> in VideoPiper.csproj.
+# TFM per host OS, mirroring the conditional <TargetFrameworks> in the app csprojs.
 WINDOWS_TFM = "net10.0-windows10.0.26100"
 DESKTOP_TFM = "net10.0"  # Skia desktop target (Windows/Linux/macOS)
+
+APPS = {
+    "advanced": "VideoPiper/VideoPiper.csproj",
+    "simple": "VideoPiper.Simple/VideoPiper.Simple.csproj",
+}
 
 
 # --------------------------------------------------------------------------- #
@@ -102,8 +107,9 @@ def cmd_build(args: argparse.Namespace) -> int:
 def cmd_run(args: argparse.Namespace) -> int:
     root = find_project_root()
     tfm = args.framework or default_tfm()
+    proj = APPS[args.app]
     cmd = [
-        "run", "--project", "VideoPiper/VideoPiper.csproj",
+        "run", "--project", proj,
         "--framework", tfm, "--configuration", args.configuration,
     ]
     return run_dotnet(cmd, root)
@@ -111,22 +117,32 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def cmd_publish(args: argparse.Namespace) -> int:
     root = find_project_root()
-    out = Path(args.output).resolve() if args.output else root / "publish"
     tfm = args.framework or WINDOWS_TFM  # standalone exe publish targets Windows
-    cmd = [
-        "publish", "VideoPiper/VideoPiper.csproj",
-        "--framework", tfm,
-        "--configuration", args.configuration,
-        "-r", args.runtime,
-        f"-o", str(out),
-    ]
-    if args.self_contained:
-        cmd.append("--self-contained")
-        cmd.append("true")
-    else:
-        cmd.append("--self-contained")
-        cmd.append("false")
-    return run_dotnet(cmd, root)
+    app_keys = ["advanced", "simple"] if args.app == "all" else [args.app]
+
+    for key in app_keys:
+        if args.output:
+            base_out = Path(args.output).resolve()
+            out = base_out / key if args.app == "all" else base_out
+        elif args.app == "all":
+            out = root / f"publish-{key}"
+        elif key == "simple":
+            out = root / "publish-simple"
+        else:
+            out = root / "publish"
+
+        cmd = [
+            "publish", APPS[key],
+            "--framework", tfm,
+            "--configuration", args.configuration,
+            "-r", args.runtime,
+            "-o", str(out),
+            "--self-contained", "true" if args.self_contained else "false",
+        ]
+        rc = run_dotnet(cmd, root)
+        if rc != 0:
+            return rc
+    return 0
 
 
 def cmd_installer(args: argparse.Namespace) -> int:
@@ -154,6 +170,8 @@ def cmd_installer(args: argparse.Namespace) -> int:
         print("notice: uv not found; falling back to the current Python interpreter.", file=sys.stderr)
         cmd = [sys.executable, str(py_builder), "-v", args.app_version]
 
+    if getattr(args, "app", None):
+        cmd.extend(["--app", args.app])
     if args.output:
         cmd.extend(["-o", str(args.output)])
     if args.publish:
@@ -294,24 +312,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--clean", action="store_true", help="Run `dotnet clean` before building.")
     p_build.set_defaults(func=cmd_build)
 
-    p_run = sub.add_parser("run", help="Build and run the app.")
+    p_run = sub.add_parser("run", help="Build and run an app.")
+    p_run.add_argument("--app", choices=["advanced", "simple"], default="advanced",
+                       help="Which app to run (default: advanced).")
     p_run.add_argument("-f", "--framework", help="Target framework (default: host-appropriate).")
     p_run.add_argument("-c", "--configuration", default="Debug", help="Configuration (default: Debug).")
     p_run.set_defaults(func=cmd_run)
 
     p_pub = sub.add_parser("publish", help="Publish a standalone executable.")
+    p_pub.add_argument("--app", choices=["advanced", "simple", "all"], default="advanced",
+                       help="Which app(s) to publish (default: advanced). Default outputs: "
+                            "advanced -> publish, simple -> publish-simple, all -> publish-advanced + publish-simple.")
     p_pub.add_argument("-f", "--framework", default=None,
                        help=f"Target framework (default: {WINDOWS_TFM}).")
     p_pub.add_argument("-c", "--configuration", default="Release", help="Configuration (default: Release).")
     p_pub.add_argument("-r", "--runtime", default="win-x64", help="Runtime identifier (default: win-x64).")
-    p_pub.add_argument("-o", "--output", help="Output directory (default: <project>/publish).")
+    p_pub.add_argument("-o", "--output",
+                       help="Output directory (default: per-app dir under video-piper/; "
+                            "with --app all, writes <output>/<app>).")
     p_pub.add_argument("--self-contained", action="store_true",
                        help="Produce a self-contained bundle (default: framework-dependent).")
     p_pub.set_defaults(func=cmd_publish)
 
     p_inst = sub.add_parser("installer", help="Build Windows Velopack installer or portable distribution package.")
-    p_inst.add_argument("-v", "--app-version", default="3.3.2", help="Version string for installer (default: 3.3.2).")
-    p_inst.add_argument("-o", "--output", help="Output directory for packages (default: installer/output).")
+    p_inst.add_argument("--app", choices=["simple", "advanced", "all"], default=None,
+                        help="Which app(s) to package (default: all; forwarded to build_installer.py).")
+    p_inst.add_argument("-v", "--app-version", default="3.4.0", help="Version string for installer (default: 3.4.0).")
+    p_inst.add_argument("-o", "--output", help="Output directory for packages (default: installer/output/<app>/).")
     p_inst.add_argument("--publish", action="store_true", help="Force a fresh `vpp publish` before packaging.")
     p_inst.add_argument("--zip-only", action="store_true", help="Build portable ZIP archive only.")
     p_inst.add_argument("--velopack-only", action="store_true", help="Build the Velopack installer only.")

@@ -13,7 +13,7 @@
     <Company>Video Piper</Company>
     <Product>Video Piper</Product>
     <AssemblyTitle>Video Piper</AssemblyTitle>
-    <FileVersion>3.3.2.0</FileVersion>
+    <FileVersion>3.4.0.0</FileVersion>
 
     <OutputType>Exe</OutputType>
     <UnoSingleProject>true</UnoSingleProject>
@@ -23,8 +23,8 @@
     <!-- App Identifier -->
     <ApplicationId>com.videopiper.app</ApplicationId>
     <!-- Versions -->
-    <ApplicationDisplayVersion>3.3.2</ApplicationDisplayVersion>
-    <ApplicationVersion>8</ApplicationVersion>
+    <ApplicationDisplayVersion>3.4.0</ApplicationDisplayVersion>
+    <ApplicationVersion>9</ApplicationVersion>
     <!-- Package Publisher -->
     <ApplicationPublisher>Video Piper</ApplicationPublisher>
     <!-- Package Description -->
@@ -50,10 +50,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Used by the ambient Log facade (version via central package management). -->
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <!-- Velopack: per-user installer + auto-update bootstrap (Windows target only;
          the net10.0 Skia target does not need it and vpk only packages win-x64). -->
     <PackageReference Include="Velopack" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'" />
+    <!-- Shared pure-logic library (Models/Services/Log), extracted per docs/simple-and-advanced-modes.md §9 phase 1. -->
+    <ProjectReference Include="..\VideoPiper.Core\VideoPiper.Core.csproj" />
   </ItemGroup>
+
+  <!-- Shared UI/service source folder (theme plumbing, settings cards, converters,
+       AppUpdateService, FolderPickerService) — compiled into this app, and soon into
+       the simple app too. See VideoPiper.Shared/VideoPiper.Shared.targets. -->
+  <Import Project="..\VideoPiper.Shared\VideoPiper.Shared.targets" />
 </Project>

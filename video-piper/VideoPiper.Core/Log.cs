@@ -13,7 +13,7 @@ public static class Log
     private static ILoggerFactory? _factory;
 
     /// <summary>Wires the ambient logging factory (called once from <see cref="App.InitializeLogging"/>).</summary>
-    internal static void Initialize(ILoggerFactory factory) => _factory = factory;
+    public static void Initialize(ILoggerFactory factory) => _factory = factory;
 
     /// <summary>Returns the logger for the given category type (works for static classes too).</summary>
     public static ILogger For(Type category) => _factory is { } f ? f.CreateLogger(category) : Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;

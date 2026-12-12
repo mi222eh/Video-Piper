@@ -71,7 +71,6 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
                 OnPropertyChanged(nameof(IsSearchActive));
                 OnPropertyChanged(nameof(IsCollectionActive));
                 OnPropertyChanged(nameof(ShowSearchBrowser));
-                OnPropertyChanged(nameof(ShowLocalSearch));
                 OnPropertyChanged(nameof(SectionTitle));
                 OnPropertyChanged(nameof(EmptyStateTitle));
                 OnPropertyChanged(nameof(EmptyStateHint));
@@ -101,9 +100,11 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         _ => $"Alla filer ({TotalCount})",
     };
 
-    /// <summary>Unified search/URL box text. If a URL is entered, it enables download mode.
-    /// A plain query only updates the box — the search itself runs when the user presses
-    /// Sök or Enter (<see cref="RunSearchNowAsync"/>).</summary>
+    /// <summary>YouTube/URL box text. This box drives only the YouTube search
+    /// (and URL download mode): a plain query updates the box only, and the
+    /// search itself runs on Sök/Enter (RunSearchNowAsync), which is also what
+    /// switches the main area to the search section. Typing never switches
+    /// section and never touches the library search (LocalSearchQuery).</summary>
     public string SearchQuery
     {
         get => _searchQuery;
@@ -122,7 +123,6 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
                 HasSearchResults = false;
                 SearchResults.Clear();
                 SelectedSearchResult = null;
-                RefreshLocalSearch(string.Empty);
                 Url = trimmed;
                 IsUrlInput = true;
                 return;
@@ -138,15 +138,6 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
             HasSearchResults = false;
             SearchResults.Clear();
             SelectedSearchResult = null;
-            RefreshLocalSearch(trimmed);
-
-            // The query box is a search box — as soon as there is a real query the
-            // main area shows the search section, so Sök/Enter results never land
-            // behind the collection list ("ghost search").
-            if (trimmed.Length >= 1)
-            {
-                ActiveSection = LibrarySidebarSection.YouTubeSearch;
-            }
         }
     }
 
@@ -361,51 +352,6 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
             }
         }
     }
-
-    /// <summary>Local (offline) matches for the current search box text — shown instantly,
-    /// before any YouTube request runs.</summary>
-    public ObservableCollection<LibraryItem> LocalSearchResults { get; } = new();
-
-    public bool HasLocalMatches => LocalSearchResults.Count > 0;
-    public string LocalMatchesHeader => $"I ditt bibliotek ({LocalSearchResults.Count})";
-    public bool ShowLocalSearch => IsSearchActive && HasLocalMatches;
-
-    /// <summary>Matching is offline: title, uploader, playlist and video id.</summary>
-    private static bool MatchesLocalQuery(LibraryItem item, string query) =>
-        item.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || (item.Uploader?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-        || (item.Playlist?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-        || (item.Id?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false);
-
-    private void RefreshLocalSearch(string? query = null)
-    {
-        query ??= _searchQuery;
-        OnUi(() =>
-        {
-            LocalSearchResults.Clear();
-            var trimmed = query.Trim();
-            if (trimmed.Length > 0 && !IsYouTubeUrl(trimmed))
-            {
-                foreach (var item in Items.Where(i => MatchesLocalQuery(i, trimmed)).Take(50))
-                {
-                    LocalSearchResults.Add(item);
-                }
-            }
-
-            OnPropertyChanged(nameof(HasLocalMatches));
-            OnPropertyChanged(nameof(LocalMatchesHeader));
-            OnPropertyChanged(nameof(ShowLocalSearch));
-        });
-    }
-
-    /// <summary>Opens a local search match in the collection list and loads it into the player.</summary>
-    public void OpenLibraryItem(LibraryItem item)
-    {
-        ActiveSection = LibrarySidebarSection.AllMedia;
-        RefreshFilteredItems();
-        SelectedItem = item;
-    }
-
 
     public SearchResult? SelectedSearchResult
     {
@@ -1331,7 +1277,6 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         {
             RefreshCounts();
             RefreshFilteredItems();
-            RefreshLocalSearch();
         }
         UpdateSelectedFileMissing();
 
@@ -1509,7 +1454,6 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
             FailedCount = Items.Count(i => i.Status == ItemStatus.Failed);
             RefreshCounts();
             RefreshFilteredItems();
-            RefreshLocalSearch();
             UpdateSelectedFileMissing();
             OnPropertyChanged(nameof(HasItems));
             OnPropertyChanged(nameof(TotalCount));
@@ -1585,7 +1529,8 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
                 var inTitle = item.Title.Contains(query, StringComparison.OrdinalIgnoreCase);
                 var inUploader = item.Uploader?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false;
                 var inPlaylist = item.Playlist?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false;
-                if (!inTitle && !inUploader && !inPlaylist)
+                var inId = item.Id?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false;
+                if (!inTitle && !inUploader && !inPlaylist && !inId)
                 {
                     continue;
                 }

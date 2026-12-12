@@ -93,6 +93,9 @@ def build_velopack(
     output_dir: Path,
     version: str,
     *,
+    pack_id: str = APP_ID,
+    main_exe: str = MAIN_EXE,
+    pack_title: str = APP_NAME,
     install_vpk: bool = True,
     channel: str = DEFAULT_CHANNEL,
     release_notes: Path | None = None,
@@ -102,9 +105,9 @@ def build_velopack(
     """Run ``vpk pack`` and return the output directory containing the release.
 
     Produces (in ``output_dir``):
-      - ``{APP_ID}-{channel}-Setup.exe``  — the one-click per-user installer
-      - ``{APP_ID}-{version}-full.nupkg`` — the full update package
-      - ``{APP_ID}-{channel}-Portable.zip`` — portable bundle (Velopack-managed)
+      - ``{pack_id}-{channel}-Setup.exe``  — the one-click per-user installer
+      - ``{pack_id}-{version}-full.nupkg`` — the full update package
+      - ``{pack_id}-{channel}-Portable.zip`` — portable bundle (Velopack-managed)
       - ``releases.{channel}.json``       — the update feed index
       - ``assets.{channel}.json``         — build asset manifest
 
@@ -125,12 +128,12 @@ def build_velopack(
     cmd = [
         *vpk.split(),
         "pack",
-        "--packId", APP_ID,
+        "--packId", pack_id,
         "--packVersion", version,
         "--packDir", str(publish_dir),
-        "--mainExe", MAIN_EXE,
-        "--packTitle", APP_NAME,
-        "--packAuthors", APP_NAME,
+        "--mainExe", main_exe,
+        "--packTitle", pack_title,
+        "--packAuthors", pack_title,
         "--outputDir", str(output_dir),
         "--channel", channel,
         "--runtime", "win-x64",
@@ -143,11 +146,11 @@ def build_velopack(
     if release_notes and release_notes.is_file():
         cmd += ["--releaseNotes", str(release_notes)]
 
-    print(f"\nBuilding Velopack release: {APP_ID} {version} (channel {channel})...")
+    print(f"\nBuilding Velopack release: {pack_id} {version} (channel {channel})...")
     print("$ " + " ".join(cmd), file=sys.stderr)
     subprocess.run(cmd, check=True)
 
-    setup_exe = output_dir / f"{APP_ID}-{channel}-Setup.exe"
+    setup_exe = output_dir / f"{pack_id}-{channel}-Setup.exe"
     if not setup_exe.is_file():
         # vpk may name it differently; surface whatever Setup.exe it produced.
         candidates = sorted(output_dir.glob("*Setup.exe"))
@@ -223,6 +226,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--publish-dir", required=True, help="Directory with the published app.")
     parser.add_argument("--output-dir", required=True, help="Where to write the release.")
     parser.add_argument("--channel", default=DEFAULT_CHANNEL, help=f"Update channel (default {DEFAULT_CHANNEL}).")
+    parser.add_argument("--pack-id", default=APP_ID,
+                        help=f"Velopack package id / app identity (default {APP_ID}).")
+    parser.add_argument("--main-exe", default=MAIN_EXE,
+                        help=f"Main executable name in the publish dir (default {MAIN_EXE}).")
+    parser.add_argument("--pack-title", default=APP_NAME,
+                        help=f"Pack title / product name (default {APP_NAME}).")
     parser.add_argument("--release-notes", help="Markdown release notes file.")
     parser.add_argument("--shortcuts", default="StartMenuRoot",
                         help="Shortcut locations (default StartMenuRoot; add ,Desktop for desktop).")
@@ -241,6 +250,9 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.publish_dir),
         Path(args.output_dir),
         args.version,
+        pack_id=args.pack_id,
+        main_exe=args.main_exe,
+        pack_title=args.pack_title,
         install_vpk=not args.no_install_vpk,
         channel=args.channel,
         release_notes=Path(args.release_notes) if args.release_notes else None,

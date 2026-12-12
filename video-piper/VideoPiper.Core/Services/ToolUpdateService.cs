@@ -205,7 +205,7 @@ public sealed class ToolUpdateService : IToolUpdateService
     }
 
     /// <summary>Extracts the first dotted number sequence from a version string (e.g. "ffmpeg version 7.1-full_build" → "7.1").</summary>
-    internal static bool TryParseVersion(string? version, out int[] parts)
+    public static bool TryParseVersion(string? version, out int[] parts)
     {
         parts = Array.Empty<int>();
         if (string.IsNullOrWhiteSpace(version))

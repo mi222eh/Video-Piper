@@ -34,23 +34,7 @@ public partial class App : Application
     /// Wired to <c>LibraryItem.PostToUi</c> so model change notifications always fire on the UI thread.
     /// </summary>
     public static void PostToUiThread(Action action)
-    {
-        if (MainWindowInstance?.DispatcherQueue is { } queue)
-        {
-            if (queue.HasThreadAccess)
-            {
-                action();
-            }
-            else
-            {
-                queue.TryEnqueue(() => action());
-            }
-        }
-        else
-        {
-            action();
-        }
-    }
+        => Shared.SharedThemeHelper.PostToUiThread(MainWindowInstance, action);
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
@@ -79,70 +63,9 @@ public partial class App : Application
         Resources.Build(r => r.Merged(
             new Microsoft.UI.Xaml.Controls.XamlControlsResources()));
 
-        // In this Uno/WinAppSDK theme build, the Light entry of XamlControlsResources for
-        // "ApplicationPageBackgroundThemeBrush" resolves to the dark value, so the page
-        // background stays dark in light mode. The app's own ThemeDictionaries are consulted
-        // first by the ThemeResource resolver, so an app-owned token always resolves to the
-        // intended color for the current theme.
-        var pageBg = Application.Current.Resources;
-        var lightVp = VpColors.LightTheme;
-        pageBg.ThemeDictionaries["Light"] = new ResourceDictionary
-        {
-            // This Uno/WinAppSDK build's Light entries for the text fills resolve to the
-            // dark values (white text), leaving secondary/tertiary text unreadable in light
-            // mode (measured ~1.0:1). The app's ThemeDictionaries are consulted first by the
-            // ThemeResource resolver, so restore the standard WinUI light values here.
-            // Secondary: 62% black -> ~6.0:1 on the white cards (AA + AAA).
-            ["TextFillColorSecondaryBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x9E, 0, 0, 0)),
-            // Tertiary: 36% black -> decorative glyphs only (2.8:1, never readable text).
-            ["TextFillColorTertiaryBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x5C, 0, 0, 0)),
-            ["VpPageBackgroundBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF3, 0xF3, 0xF3)),
-            // Light-theme solid state colors (VpColors single source): AA-passing on
-            // white cards AND on their own 13% tinted state cards (5.79:1 / 5.60:1 / 5.17:1).
-            ["VpSuccessBrush"] = lightVp.Success,
-            ["VpWarningBrush"] = lightVp.Warning,
-            ["VpErrorBrush"] = lightVp.Error,
-            ["VpSuccessBgBrush"] = lightVp.SuccessBg,
-            ["VpSuccessBorderBrush"] = lightVp.SuccessBorder,
-            ["VpWarningBgBrush"] = lightVp.WarningBg,
-            ["VpWarningBorderBrush"] = lightVp.WarningBorder,
-            ["VpErrorBgBrush"] = lightVp.ErrorBg,
-            ["VpErrorBorderBrush"] = lightVp.ErrorBorder,
-            // Studio Black light palette (surface ramp + accent + text).
-            ["VpAccentBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x00, 0x67, 0xC0)),
-            ["VpAccentHoverBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x1A, 0x78, 0xCF)),
-            ["VpAccentBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0x00, 0x67, 0xC0)),
-            ["VpAccentBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0x00, 0x67, 0xC0)),
-            ["VpAccentFgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xFF, 0xFF, 0xFF)),
-            ["VpBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF5, 0xF6, 0xF8)),
-            ["VpSurfaceBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xFF, 0xFF, 0xFF)),
-            ["VpSurfaceAltBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xEE, 0xF1, 0xF5)),
-            ["VpSurfaceStrokeBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(26, 0, 0, 0)),
-            ["VpTextBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x17, 0x18, 0x1C)),
-            ["VpTextSecondaryBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5A, 0x61, 0x70)),
-        };
-        var darkVp = VpColors.DarkThemeError;
-        pageBg.ThemeDictionaries["Dark"] = new ResourceDictionary
-        {
-            ["VpPageBackgroundBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x20, 0x20, 0x20)),
-            // Dark-theme red (VpColors single source): AA-passing even on its own 13% tinted error card
-            // (#2C2C2C card + 34% tint -> 5.57:1 with #FCA5A5; #F87171 only reaches 4.15:1).
-            ["VpErrorBrush"] = darkVp.Error,
-            ["VpErrorBgBrush"] = darkVp.ErrorBg,
-            ["VpErrorBorderBrush"] = darkVp.ErrorBorder,
-            // Studio Black dark palette (surface ramp + accent + text).
-            ["VpAccentBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x5C, 0xC8, 0xFF)),
-            ["VpAccentHoverBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x8A, 0xD4, 0xFF)),
-            ["VpAccentBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 0x5C, 0xC8, 0xFF)),
-            ["VpAccentBorderBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(102, 0x5C, 0xC8, 0xFF)),
-            ["VpBgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x0B, 0x0D, 0x12)),
-            ["VpAccentFgBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x0B, 0x0D, 0x12)),
-            ["VpSurfaceBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x14, 0x17, 0x1F)),
-            ["VpSurfaceAltBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x1B, 0x1F, 0x2A)),
-            ["VpSurfaceStrokeBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(36, 255, 255, 255)),
-            ["VpTextBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xF2, 0xF4, 0xF8)),
-            ["VpTextSecondaryBrush"] = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0x9A, 0xA3, 0xB2)),
-        };
+        // Studio Black theme dictionaries (Vp* token overrides): shared with the simple
+        // app via VideoPiper.Shared/Ui/SharedThemeHelper.cs — one source for both apps.
+        Shared.SharedThemeHelper.ConfigureThemeDictionaries(Application.Current.Resources);
 
         var builder = this.CreateBuilder(args)
             .Configure(host => host
@@ -159,7 +82,7 @@ public partial class App : Application
                     services.AddSingleton<Services.ICdBurnService, Services.CdBurnService>();
 
                     // View models (resolved from App.Host.Services by MainPage).
-                    services.AddSingleton<ViewModels.MainViewModel>();
+                    // MainViewModel lives in the separate simple app (VideoPiper.Simple).
                     services.AddSingleton<ViewModels.LibraryViewModel>();
                     // The burn VM takes the library as its track source; forward the
                     // existing singleton so it sees the same instance.
@@ -189,6 +112,15 @@ public partial class App : Application
         // bound models, and a PropertyChanged raised off the UI thread throws
         // COMException in the WinRT binding layer.
         Models.LibraryItem.PostToUi = PostToUiThread;
+
+        // SettingsViewModel lives in VideoPiper.Core (no App reference), so its UI-thread
+        // marshal and theme application go through pluggable static hooks wired here.
+        ViewModels.SettingsViewModel.PostToUi = PostToUiThread;
+        ViewModels.SettingsViewModel.ApplyTheme = SetTheme;
+#if WINDOWS
+        // The shared folder picker needs a window handle to parent its dialog to.
+        Services.FolderPickerService.GetMainWindow = () => MainWindowInstance;
+#endif
 #if DEBUG
         MainWindow.UseStudio();
 #endif
@@ -218,33 +150,8 @@ public partial class App : Application
         var savedTheme = Services.PreferencesService.GetTheme();
         SetTheme(savedTheme != "light");
 
-#if WINDOWS
-        // Remember + restore the window size (AppWindow is WinAppSDK-only, so this lives
-        // in the Windows block alongside the original fixed 1060x740 resize).
-        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(MainWindow);
-        if (hwnd != IntPtr.Zero)
-        {
-            var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
-            var appWindow = Microsoft.UI.Windowing.AppWindow.GetFromWindowId(windowId);
-            if (appWindow is not null)
-            {
-                var savedSize = Services.PreferencesService.GetWindowSize();
-                appWindow.Resize(savedSize is { } s
-                    ? new Windows.Graphics.SizeInt32(s.Width, s.Height)
-                    : new Windows.Graphics.SizeInt32(1060, 740));
-
-                // Persist the size the moment the window is about to close.
-                appWindow.Closing += (_, _) =>
-                {
-                    var size = appWindow.Size;
-                    if (size.Width > 0 && size.Height > 0)
-                    {
-                        Services.PreferencesService.SetWindowSize(size.Width, size.Height);
-                    }
-                };
-            }
-        }
-#endif
+        // Remember + restore the window size (shared helper; per-app keys, spec §6).
+        Shared.SharedThemeHelper.ConfigureWindowSize(MainWindow, isSimple: false, defaultW: 1060, defaultH: 740);
 
         MainWindow.SetWindowIcon();
         // Ensure the current window is active
@@ -253,17 +160,7 @@ public partial class App : Application
 
 
     public static void SetTheme(bool isDark)
-    {
-        var theme = isDark ? ElementTheme.Dark : ElementTheme.Light;
-        if (MainWindowInstance?.Content is FrameworkElement root)
-        {
-            root.RequestedTheme = theme;
-            if (root is Frame { Content: FrameworkElement page })
-            {
-                page.RequestedTheme = theme;
-            }
-        }
-    }
+        => Shared.SharedThemeHelper.ApplyTheme(MainWindowInstance, isDark);
 
 
     /// <summary>

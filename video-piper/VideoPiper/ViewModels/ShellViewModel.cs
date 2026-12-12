@@ -7,7 +7,6 @@ namespace VideoPiper.ViewModels;
 
 public enum ShellMode
 {
-    Simple,
     Library,
     Burn,
 }
@@ -16,43 +15,77 @@ public enum ShellMode
 public sealed record QueueState(bool Visible, bool Open, int Count);
 
 /// <summary>
-/// View model for the app-wide top bar: mode switcher (Snabbnedladdning/Bibliotek),
-/// tool status and theme. Owns the navigation state shared by both feature view models.
+/// View model for the app-wide top bar: mode switcher (Bibliotek/Bränn CD), tool status
+/// and theme. Owns the navigation state shared by the feature view models. The simple
+/// (one-off download) app is a SEPARATE product (VideoPiper.Simple) — there is no mode
+/// switch back to it (spec docs/simple-and-advanced-modes.md §2).
 /// </summary>
 public sealed class ShellViewModel : INotifyPropertyChanged
 {
-    private ShellMode _mode = ShellMode.Simple;
+    private ShellMode _mode = ShellMode.Library;
     private bool _isDark = true;
     private bool _settingsOpen;
     private string? _toolStatus;
     private QueueState _queueState = new(false, false, 0);
 
-    public ICommand ToggleModeCommand { get; }
     public ICommand ToggleThemeCommand { get; }
     public ICommand ToggleSettingsCommand { get; }
     public ShellViewModel()
     {
-        _mode = PreferencesService.GetAppMode() switch
-        {
-            AppMode.Library => ShellMode.Library,
-            AppMode.Burn => ShellMode.Burn,
-            _ => ShellMode.Simple,
-        };
         var savedTheme = PreferencesService.GetTheme();
         _isDark = savedTheme != "light";
 
-        ToggleModeCommand = new RelayCommand(() =>
-        {
-            SetMode(IsLibrary ? ShellMode.Simple : ShellMode.Library);
-        });
         ToggleThemeCommand = new RelayCommand(ToggleTheme);
-        ToggleSettingsCommand = new RelayCommand(() =>
+        ToggleSettingsCommand = new RelayCommand(() => SettingsOpen = !SettingsOpen);
+    }
+
+    /// <summary>
+    /// Tool startup check (moved here from the simple app's MainViewModel when the two
+    /// products were split): checks the app-managed tools, populates <see cref="ToolStatus"/>
+    /// for the title-strip pill, then ensures them in the background (download when missing,
+    /// auto-update) and refreshes the status. Called once from MainPage's constructor.
+    /// </summary>
+    public async Task InitializeToolsAsync(ISystemService systemService)
+    {
+        var status = await systemService.CheckToolsAsync();
+        ToolStatus = status.AllAvailable
+            ? (status.YtDlp.Version is { } v ? $"yt-dlp v{StripVersionPrefix(v)}" : null)
+            : "Hämtar verktyg...";
+
+        _ = Task.Run(async () =>
         {
-            SettingsOpen = !SettingsOpen;
+            try
+            {
+                var ensured = await systemService.EnsureToolsAsync(msg => PostToUi?.Invoke(() => ToolStatus = msg));
+                PostToUi?.Invoke(() =>
+                {
+                    ToolStatus = ensured.AllAvailable
+                        ? (ensured.YtDlp.Version is { } v ? $"yt-dlp v{StripVersionPrefix(v)}" : null)
+                        : "Hämtar verktyg...";
+                });
+            }
+            catch (Exception ex)
+            {
+                PostToUi?.Invoke(() => ToolStatus = $"Verktygsfel: {Services.UiErrors.FromException(ex, "okänt fel")}");
+            }
         });
     }
 
-    public bool IsSimple => _mode == ShellMode.Simple;
+    private static string? StripVersionPrefix(string? version)
+    {
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            return null;
+        }
+
+        var firstLine = version.Split('\n')[0].Trim();
+        var match = System.Text.RegularExpressions.Regex.Match(firstLine, @"version\s+([\w.\-]+)");
+        return match.Success ? match.Groups[1].Value : firstLine;
+    }
+
+    /// <summary>Pluggable UI-thread marshal, wired by MainPage (tests/startup fall back to inline).</summary>
+    internal static Action<Action>? PostToUi { get; set; }
+
     public bool IsLibrary => _mode == ShellMode.Library;
     public bool IsBurn => _mode == ShellMode.Burn;
 
@@ -63,23 +96,19 @@ public sealed class ShellViewModel : INotifyPropertyChanged
         {
             if (Set(ref _mode, value))
             {
-                OnPropertyChanged(nameof(IsSimple));
                 OnPropertyChanged(nameof(IsLibrary));
                 OnPropertyChanged(nameof(IsBurn));
             }
         }
     }
 
-    /// <summary>Switches the active mode (used by the app bar's mode switcher).</summary>
+    /// <summary>Switches the active mode (nav rail).</summary>
     public void SetMode(ShellMode mode)
     {
+        // A mode switch always leaves the settings page closed — settings overlay
+        // both mode views and is only reachable from the nav rail.
+        SettingsOpen = false;
         Mode = mode;
-        PreferencesService.SetAppMode(mode switch
-        {
-            ShellMode.Library => AppMode.Library,
-            ShellMode.Burn => AppMode.Burn,
-            _ => AppMode.Simple,
-        });
     }
 
     /// <summary>Current tool state for the status pill: null = loading, "ready" = ok, else a Swedish warning.</summary>

@@ -15,12 +15,10 @@ namespace VideoPiper;
 
 public sealed partial class MainPage : Page
 {
-    private readonly Grid _simpleView;
     private readonly Grid _libraryView;
     private readonly Grid _burnView;
     private readonly Grid _settingsView;
     private readonly ShellViewModel _shell;
-    private readonly MainViewModel _simpleVm;
     private readonly LibraryViewModel _libraryVm;
     private readonly SettingsViewModel _settingsVm;
     private readonly CdBurnViewModel _burnVm;
@@ -33,6 +31,7 @@ public sealed partial class MainPage : Page
     private int _settingsSection;
     // App-update banner state (built once from the SettingsViewModel).
     private Border? _updateBanner;
+    private Action? _syncUpdateBanner;
     private bool _updateBannerDismissed;
     // Persistent player (media-app shell): the video host (theater surface, a child of
     // the content column), the bottom player bar, the dock band (queue/error InfoBars +
@@ -67,7 +66,6 @@ public sealed partial class MainPage : Page
         // View models are registered as singletons in App.OnLaunched (Uno Hosting) and
         // resolved here from the shared provider (the app uses frame navigation, not
         // Uno.Extensions Navigation, so the page pulls them from the container).
-        _simpleVm = App.Host.Services.GetRequiredService<MainViewModel>();
         _libraryVm = App.Host.Services.GetRequiredService<LibraryViewModel>();
         _settingsVm = App.Host.Services.GetRequiredService<SettingsViewModel>();
         _settingsVm.PropertyChanged += OnSettingsVmPropertyChanged;
@@ -80,7 +78,6 @@ public sealed partial class MainPage : Page
         // first activated - SyncModeViews builds the content and starts the
         // view model's work on first use, so startup no longer touches IMAPI2
         // or the library collection for modes that are not shown.
-        _simpleView = new Grid();
         _libraryView = new Grid();
         _burnView = new Grid();
         _settingsView = new Grid();
@@ -97,7 +94,6 @@ public sealed partial class MainPage : Page
 
         var viewHost = new Grid()
             .Children(
-                _simpleView,
                 _libraryView,
                 _burnView,
                 _settingsView,
@@ -106,17 +102,17 @@ public sealed partial class MainPage : Page
 
         var root = new Grid()
             .ColumnDefinitions(
-                new ColumnDefinition { Width = new GridLength(88) },  // Nav rail
+                new ColumnDefinition { Width = new GridLength(88) }, // Nav rail
                 new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) } // Content column
             )
             .RowDefinitions(
-                new RowDefinition { Height = new GridLength(48) }, // Title strip
+                new RowDefinition { Height = new GridLength(48) }, // Title strip (row 0)
                 new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }, // Content
                 new RowDefinition { Height = GridLength.Auto } // Player dock
             )
             .Children(
                 BuildNavRail(_shell, _libraryVm).Grid(row: 0, rowSpan: 2, column: 0),
-                BuildTitleStrip(_shell, _simpleVm, _libraryVm).Grid(row: 0, column: 1),
+                BuildTitleStrip(_shell, _libraryVm).Grid(row: 0, column: 1),
                 viewHost.Grid(row: 1, column: 1),
                 _playerDockHost.Grid(row: 2, column: 0, columnSpan: 2),
                 _queueDrawerHost.Grid(row: 1, column: 1)
@@ -183,11 +179,11 @@ public sealed partial class MainPage : Page
             App.PostToUiThread(SyncTheater);
         };
 
-        // MainViewModel's init stays eager: it applies the persisted theme,
-        // which must be in place before any view is shown. The library and
-        // burn view models start their work when their mode is first
-        // activated (#40).
-        _ = _simpleVm.InitializeAsync();
+        // Tool startup check (moved from the simple app's MainViewModel when the two
+        // products were split): populates the title-strip tool pill, then ensures the
+        // tools in the background (download when missing, auto-update).
+        ShellViewModel.PostToUi = App.PostToUiThread;
+        _ = _shell.InitializeToolsAsync(App.Host.Services.GetRequiredService<ISystemService>());
 
         // App-update check: non-blocking, off the UI thread. The result surfaces as a
         // dismissible banner on the settings page (see SyncUpdateBanner). Silently
@@ -197,7 +193,7 @@ public sealed partial class MainPage : Page
 
     private void OnShellPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(ShellViewModel.IsSimple) or nameof(ShellViewModel.IsLibrary) or nameof(ShellViewModel.IsBurn) or nameof(ShellViewModel.SettingsOpen))
+        if (e.PropertyName is nameof(ShellViewModel.IsLibrary) or nameof(ShellViewModel.IsBurn) or nameof(ShellViewModel.SettingsOpen))
         {
             // Leaving library mode (or opening settings) always exits theater.
             if (!_shell.IsLibrary || _shell.SettingsOpen)
@@ -255,7 +251,6 @@ public sealed partial class MainPage : Page
         if (_shell.SettingsOpen)
         {
             EnsureSettingsViewBuilt();
-            _simpleView.Visibility = Visibility.Collapsed;
             _libraryView.Visibility = Visibility.Collapsed;
             _burnView.Visibility = Visibility.Collapsed;
             _settingsView.Visibility = Visibility.Visible;
@@ -265,11 +260,7 @@ public sealed partial class MainPage : Page
             return;
         }
 
-        if (_shell.IsSimple)
-        {
-            EnsureSimpleViewBuilt();
-        }
-        else if (_shell.IsLibrary)
+        if (_shell.IsLibrary)
         {
             EnsureLibraryViewBuilt();
         }
@@ -278,7 +269,6 @@ public sealed partial class MainPage : Page
             EnsureBurnViewBuilt();
         }
 
-        _simpleView.Visibility = _shell.IsSimple ? Visibility.Visible : Visibility.Collapsed;
         _libraryView.Visibility = _shell.IsLibrary ? Visibility.Visible : Visibility.Collapsed;
         _burnView.Visibility = _shell.IsBurn ? Visibility.Visible : Visibility.Collapsed;
         _settingsView.Visibility = Visibility.Collapsed;
@@ -353,7 +343,6 @@ public sealed partial class MainPage : Page
             // The video host lives inside the content column (viewHost): reveal it and
             // collapse the mode views so the video dominates the content region.
             _playerVideoHost.Visibility = Visibility.Visible;
-            _simpleView.Visibility = Visibility.Collapsed;
             _libraryView.Visibility = Visibility.Collapsed;
             _burnView.Visibility = Visibility.Collapsed;
             _settingsView.Visibility = Visibility.Collapsed;
@@ -407,16 +396,6 @@ public sealed partial class MainPage : Page
     // mode is activated (empty slot -> built exactly once), and that mode's
     // view model starts its work only then.
 
-    private void EnsureSimpleViewBuilt()
-    {
-        if (_simpleView.Children.Count == 0)
-        {
-            _simpleView.Children.Add(BuildSimpleView(_simpleVm));
-            // MainViewModel.InitializeAsync runs from the constructor (it
-            // applies the persisted theme), so only the view is built here.
-        }
-    }
-
     private void EnsureLibraryViewBuilt()
     {
         if (_libraryView.Children.Count == 0)
@@ -446,127 +425,31 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>
-    /// Builds the app-update banner (dismissible, non-modal) and mirrors its state
-    /// from the SettingsViewModel: shown when a newer version was found, updated in
-    /// place when the check status changes.
+    /// Builds the app-update banner (dismissible, non-modal) via the shared builder and
+    /// mirrors its state from the SettingsViewModel: shown when a newer version was found
+    /// (and not dismissed), updated in place when the check status changes.
     /// </summary>
     private Border BuildUpdateBanner()
     {
-        var status = new TextBlock()
-            .Text(x => x.Binding(() => _settingsVm.AppCheckStatus))
-            .FontSize(12)
-            .TextWrapping(TextWrapping.Wrap)
-            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"));
-
-        var banner = new Border()
-            .CornerRadius(new CornerRadius(10))
-            .Padding(new Thickness(12, 10, 12, 10))
-            .Background(ThemeResource.Get<Brush>("VpWarningBgBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpWarningBorderBrush"))
-            .BorderThickness(new Thickness(1))
-            .Visibility(Visibility.Collapsed)
-            .Child(
-                new Grid()
-                    .ColumnDefinitions(
-                        new ColumnDefinition { Width = GridLength.Auto },
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = GridLength.Auto }
-                    )
-                    .ColumnSpacing(12)
-                    .Children(
-                        new Border()
-                            .Grid(column: 0)
-                            .Width(36)
-                            .Height(36)
-                            .CornerRadius(new CornerRadius(8))
-                            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
-                            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-                            .BorderThickness(new Thickness(1))
-                            .Child(
-                                new FontIcon()
-                                    .Glyph("\uE77C")
-                                    .FontSize(16)
-                                    .Foreground(ThemeResource.Get<Brush>("VpWarningBrush"))
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .VerticalAlignment(VerticalAlignment.Center)
-                            ),
-                        new StackPanel()
-                            .Grid(column: 1)
-                            .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(4)
-                            .Children(
-                                new TextBlock()
-                                    .Text("Ny version tillgänglig")
-                                    .FontSize(14)
-                                    .FontWeight(FontWeights.SemiBold),
-                                status
-                            ),
-                        new StackPanel()
-                            .Grid(column: 2)
-                            .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(8)
-                            .Children(
-                                // Explicit user action — never auto-applied.
-                                new Button()
-                                    .MinHeight(32)
-                                    .Padding(new Thickness(10, 6, 10, 6))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Command(x => x.Binding(() => _settingsVm.UpdateAppCommand))
-                                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
-                                    .Content(
-                                        new StackPanel()
-                                            .Orientation(Orientation.Horizontal)
-                                            .Spacing(8)
-                                            .Children(
-                                                new ProgressRing()
-                                                    .Width(14)
-                                                    .Height(14)
-                                                    .IsActive(x => x.Binding(() => _settingsVm.AppBusy))
-                                                    .Visibility(x => x.Binding(() => _settingsVm.AppBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
-                                                new TextBlock()
-                                                    .Text(x => x.Binding(() => _settingsVm.AppBusy).Convert(b => b ? "Uppdaterar..." : "Uppdatera nu"))
-                                                    .FontSize(14)
-                                                    .FontWeight(FontWeights.SemiBold)
-                                            )
-                                    ),
-                                WithTip(
-                                    new Button()
-                                        .MinHeight(32)
-                                        .Padding(new Thickness(10, 6, 10, 6))
-                                        .CornerRadius(new CornerRadius(6))
-                                        .Command(new RelayCommand(() =>
-                                        {
-                                            _updateBannerDismissed = true;
-                                            if (_updateBanner is { } b)
-                                            {
-                                                b.Visibility = Visibility.Collapsed;
-                                            }
-                                        }))
-                                        .Content(
-                                            new FontIcon()
-                                                .Glyph("\uE711")
-                                                .FontSize(12)
-                                        ),
-                                    "Stäng")
-                            )
-                    )
-            );
-
-        _updateBanner = banner;
-        SyncUpdateBanner();
-        return banner;
+        (_updateBanner, _syncUpdateBanner) = Shared.SharedSettingsUi.BuildUpdateBanner(
+            _settingsVm,
+            onDismiss: () => _updateBannerDismissed = true);
+        return _updateBanner;
     }
 
     /// <summary>Mirrors the VM's app-update state into the banner.</summary>
     private void SyncUpdateBanner()
     {
-        if (_updateBanner is null)
+        if (_updateBannerDismissed || _syncUpdateBanner is null)
         {
+            if (_updateBanner is { } b)
+            {
+                b.Visibility = Visibility.Collapsed;
+            }
             return;
         }
 
-        var show = !_updateBannerDismissed && _settingsVm.AppHasUpdate && _settingsVm.AppCheckStatus is { Length: > 0 };
-        _updateBanner.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        _syncUpdateBanner();
     }
 
     private void OnSettingsVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -579,11 +462,7 @@ public sealed partial class MainPage : Page
 
     /// <summary>Attaches a tooltip. Icon-only controls must explain themselves on hover.</summary>
     private static T WithTip<T>(T element, string text) where T : DependencyObject
-    {
-        ToolTipService.SetToolTip(element, new ToolTip { Content = text });
-        AutomationProperties.SetName(element, text);
-        return element;
-    }
+        => Shared.SharedSettingsUi.WithTip(element, text);
 
     /// <summary>
     /// Confirms an irreversible delete (delete-mode "Ta bort filer" removes the media on
@@ -971,48 +850,6 @@ public sealed partial class MainPage : Page
             );
     }
 
-    private static Grid BuildSimpleView(MainViewModel vm)
-    {
-        return new Grid()
-            .DataContext(vm)
-            .Padding(new Thickness(24, 8, 24, 16))
-            .RowDefinitions(
-                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // Content
-            )
-            .Children(
-                new ScrollViewer()
-                    .Grid(row: 0)
-                    .VerticalScrollBarVisibility(ScrollBarVisibility.Auto)
-                    .HorizontalScrollBarVisibility(ScrollBarVisibility.Disabled)
-                    .Content(
-                        new Grid()
-                            .MaxWidth(520)
-                            .HorizontalAlignment(HorizontalAlignment.Center)
-                            .VerticalAlignment(VerticalAlignment.Top)
-                            .Padding(new Thickness(0, 24, 0, 24))
-                            .RowSpacing(12)
-                            .RowDefinitions(
-                                new RowDefinition { Height = GridLength.Auto }, // Missing Tools Card
-                                new RowDefinition { Height = GridLength.Auto }, // Error Card
-                                new RowDefinition { Height = GridLength.Auto }, // Link Field
-                                new RowDefinition { Height = GridLength.Auto }, // Save Path Field
-                                new RowDefinition { Height = GridLength.Auto }, // Format Toggle (MP3/MP4)
-                                new RowDefinition { Height = GridLength.Auto }, // Progress Card
-                                new RowDefinition { Height = GridLength.Auto }  // Download Action Button
-                            )
-                            .Children(
-                                BuildMissingToolsCard(vm).Grid(row: 0),
-                                BuildErrorCard(vm).Grid(row: 1),
-                                BuildLinkField(vm).Grid(row: 2),
-                                BuildSavePathField(vm).Grid(row: 3),
-                                BuildSimpleFormatToggle(vm).Grid(row: 4),
-                                BuildProgressCard(vm).Grid(row: 5),
-                                BuildDownloadButton(vm).Grid(row: 6)
-                            )
-                    )
-            );
-    }
-
     private Grid BuildLibraryView(LibraryViewModel vm, out TextBox searchBox)
     {
         // Studio Black: no left sidebar — the section chips live in the collection
@@ -1212,36 +1049,6 @@ public sealed partial class MainPage : Page
 
     private static Grid BuildSearchResultsArea(LibraryViewModel vm)
     {
-        // Offline matches appear instantly while typing; no request is made for them.
-        var localList = new ListView()
-            .ItemsSource(x => x.Binding(() => vm.LocalSearchResults))
-            .IsItemClickEnabled(true)
-            // Single (not None): arrow keys move the selection, so the native
-            // Enter/Space activation (which fires ItemClick on the focused row) always
-            // has a SelectedItem.
-            .SelectionMode(ListViewSelectionMode.Single)
-            .MaxHeight(220);
-        localList.ItemTemplate = Application.Current.Resources["LibraryItemTemplate"] as DataTemplate;
-        localList.ItemClick += (_, e) =>
-        {
-            if (e.ClickedItem is LibraryItem item)
-            {
-                vm.OpenLibraryItem(item);
-            }
-        };
-
-        var localSection = new StackPanel()
-            .Spacing(8)
-            .Visibility(x => x.Binding(() => vm.ShowLocalSearch).Convert(s => s ? Visibility.Visible : Visibility.Collapsed))
-            .Children(
-                new TextBlock()
-                    .Text(x => x.Binding(() => vm.LocalMatchesHeader))
-                    .FontSize(12)
-                    .FontWeight(FontWeights.SemiBold)
-                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
-                localList
-            );
-
         var searchList = new ListView()
             .ItemsSource(x => x.Binding(() => vm.SearchResults))
             .IsItemClickEnabled(true)
@@ -1267,7 +1074,7 @@ public sealed partial class MainPage : Page
             .Children(
                 new FontIcon().Glyph("\uE721").FontSize(44).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center),
                 new TextBlock().Text("Sök efter musik på YouTube").FontSize(16).FontWeight(FontWeights.SemiBold).HorizontalAlignment(HorizontalAlignment.Center),
-                new TextBlock().Text("Dina offline-filer matchas medan du skriver. Tryck Sök eller Enter för YouTube-resultat.")
+                new TextBlock().Text("Sök i ditt bibliotek med »Sök i biblioteket« i Biblioteksvyn. Tryck Sök eller Enter för YouTube-resultat.")
                     .FontSize(12).Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")).HorizontalAlignment(HorizontalAlignment.Center)
             );
 
@@ -1302,15 +1109,7 @@ public sealed partial class MainPage : Page
 
         return new Grid()
             .Visibility(x => x.Binding(() => vm.ShowSearchBrowser).Convert(a => a ? Visibility.Visible : Visibility.Collapsed))
-            .RowDefinitions(
-                new RowDefinition { Height = GridLength.Auto },
-                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }
-            )
-            .RowSpacing(8)
-            .Children(
-                localSection.Grid(row: 0),
-                youtubeArea.Grid(row: 1)
-            );
+            .Children(youtubeArea);
     }
 
     /// <summary>
@@ -1518,16 +1317,17 @@ public sealed partial class MainPage : Page
     /// <summary>
     /// Studio Black collection header: section chips (Alla filer / Ljudfiler /
     /// Videofiler / Misslyckades, with counts) on the left, the retry CTA + sort +
-    /// filter + library-folder chip on the right. Replaces the old 230px sidebar.
+    /// library search + library-folder chip on the right. Replaces the old 230px sidebar.
     /// </summary>
     private Grid BuildCollectionHeader(LibraryViewModel vm)
     {
         var localFilterBox = new TextBox()
-            .PlaceholderText("Filtrera...")
+            .PlaceholderText("Sök i biblioteket...")
             .FontSize(12)
             .Padding(new Thickness(10, 8, 10, 8))
             .CornerRadius(new CornerRadius(6))
-            .Width(140);
+            .Width(190);
+        WithTip(localFilterBox, "Sök bland nedladdade filer");
 
         localFilterBox.TextChanged += (s, _) =>
         {
@@ -1899,39 +1699,6 @@ public sealed partial class MainPage : Page
                 emptyCollection,
                 libraryList,
                 gridView
-            );
-    }
-
-    private static Border BuildErrorCard(MainViewModel vm)
-    {
-        // Assertive live region (#55): a download failure is a failure surface — announced
-        // immediately, not queued behind polite speech.
-        var errorText = new TextBlock()
-            .Text(x => x.Binding(() => vm.Error))
-            .FontSize(12)
-            .TextWrapping(TextWrapping.Wrap)
-            .VerticalAlignment(VerticalAlignment.Center);
-        AutomationProperties.SetLiveSetting(errorText, AutomationLiveSetting.Assertive);
-
-        return new Border()
-            .CornerRadius(new CornerRadius(10))
-            .Padding(new Thickness(14, 10, 14, 10))
-            .Background(ThemeResource.Get<Brush>("VpErrorBgBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpErrorBorderBrush"))
-            .BorderThickness(new Thickness(1))
-            .Visibility(x => x.Binding(() => vm.Error).Convert(err => string.IsNullOrEmpty(err) ? Visibility.Collapsed : Visibility.Visible))
-            .Child(
-                new StackPanel()
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(8)
-                    .Children(
-                        new FontIcon()
-                            .Glyph("\uE783")
-                            .FontSize(16)
-                            .Foreground(ThemeResource.Get<Brush>("VpErrorBrush"))
-                            .VerticalAlignment(VerticalAlignment.Center),
-                        errorText
-                    )
             );
     }
 
@@ -3166,20 +2933,7 @@ public sealed partial class MainPage : Page
 
     /// <summary>Runtime theme-resource lookup for use inside .Convert lambdas (returns a real Brush).</summary>
     private static Brush BrushFromResource(string key, Brush fallback)
-    {
-        try
-        {
-            if (Application.Current?.Resources is { } res && res[key] is Brush b)
-            {
-                return b;
-            }
-        }
-        catch
-        {
-            // Fall through to fallback.
-        }
-        return fallback;
-    }
+        => Shared.SharedSettingsUi.BrushFromResource(key, fallback);
 
     /// <summary>
     /// Studio Black nav rail: 72px vertical column with glyph+label items for every
@@ -3233,7 +2987,6 @@ public sealed partial class MainPage : Page
             .Children(
                 RailItem("\uE8B7", "Bibliotek", "b", () => shell.IsLibrary && !shell.SettingsOpen, () => { ExitTheater(); shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.AllMedia; }),
                 RailItem("\uE721", "Sök", "s", () => shell.IsLibrary && libraryVm.IsSearchActive, () => { ExitTheater(); shell.SetMode(ShellMode.Library); libraryVm.ActiveSection = LibrarySidebarSection.YouTubeSearch; }),
-                RailItem("\uE896", "Snabb", "n", () => shell.IsSimple && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Simple); }),
                 RailItem("\uE713", "Bränn CD", "c", () => shell.IsBurn && !shell.SettingsOpen, () => { shell.SetMode(ShellMode.Burn); }),
                 RailItem("\uE7BA", "Inställningar", "i", () => shell.SettingsOpen, () => { shell.ToggleSettingsCommand.Execute(null); })
             );
@@ -3277,23 +3030,11 @@ public sealed partial class MainPage : Page
     /// <summary>
     /// Studio Black title strip: the app title on the left, the global actions on the
     /// right (tool status pill, queue icon + badge, theme toggle). The queue icon
-    /// mirrors the library VM's queue state; the tool pill mirrors the simple VM's
-    /// tool state.
+    /// mirrors the library VM's queue state; the tool pill is populated by
+    /// ShellViewModel.InitializeToolsAsync.
     /// </summary>
-    private static Grid BuildTitleStrip(ShellViewModel shell, MainViewModel simpleVm, LibraryViewModel libraryVm)
+    private static Grid BuildTitleStrip(ShellViewModel shell, LibraryViewModel libraryVm)
     {
-        // Bind the shared tool status: ready = version pill; missing = warning pill.
-        simpleVm.PropertyChanged += (s, e) =>
-        {
-            if (e.PropertyName is nameof(MainViewModel.YtDlpVersion) or nameof(MainViewModel.ToolsReady) or nameof(MainViewModel.InstallStatus))
-            {
-                shell.ToolStatus = !simpleVm.ToolsReady
-                    ? (simpleVm.InstallStatus is { Length: > 0 } msg ? msg : "Hämtar verktyg...")
-                    : simpleVm.YtDlpVersion;
-            }
-        };
-        shell.ToolStatus = !simpleVm.ToolsReady ? "Hämtar verktyg..." : simpleVm.YtDlpVersion;
-
         // The queue icon mirrors the library VM's queue state (the strip binds to ShellViewModel).
         void SyncQueueIcon()
         {
@@ -3582,260 +3323,17 @@ public sealed partial class MainPage : Page
             );
     }
 
-    /// <summary>
-    /// Settings card for the app itself: installed version, "Leta efter uppdateringar"
-    /// (check) button, and an "Uppdatera nu" (apply) button that only appears after a
-    /// newer version was found. The check is never forced — the user decides.
-    /// </summary>
+    /// <summary>Settings card for the app itself — shared builder.</summary>
     private Border BuildAppUpdateCard(SettingsViewModel vm)
-    {
-        var statusText = new TextBlock()
-            .Text(x => x.Binding(() => vm.AppCheckStatus))
-            .FontSize(12)
-            .TextWrapping(TextWrapping.Wrap)
-            .Foreground(x => x.Binding(() => vm.AppCheckStatus).Convert(s =>
-                string.IsNullOrEmpty(s)
-                    ? BrushFromResource("VpTextSecondaryBrush", VpColors.SecondaryFallback)
-                    : s.Contains("misslyckades")
-                        ? BrushFromResource("VpErrorBrush", VpColors.Base("error").Solid)
-                        : BrushFromResource("VpTextSecondaryBrush", VpColors.SecondaryFallback)))
-            .Visibility(x => x.Binding(() => vm.AppCheckStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
+        => Shared.SharedSettingsUi.BuildAppUpdateCard(vm);
 
-        return new Border()
-            .DataContext(vm)
-            .CornerRadius(new CornerRadius(10))
-            .Padding(new Thickness(12, 10, 12, 10))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-            .BorderThickness(new Thickness(1))
-            .Child(
-                new Grid()
-                    .ColumnDefinitions(
-                        new ColumnDefinition { Width = GridLength.Auto },
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = GridLength.Auto }
-                    )
-                    .ColumnSpacing(12)
-                    .Children(
-                        new Border()
-                            .Grid(column: 0)
-                            .Width(36)
-                            .Height(36)
-                            .CornerRadius(new CornerRadius(8))
-                            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
-                            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-                            .BorderThickness(new Thickness(1))
-                            .Child(
-                                new FontIcon()
-                                    .Glyph("\uE777")
-                                    .FontSize(16)
-                                    .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .VerticalAlignment(VerticalAlignment.Center)
-                            ),
-                        new StackPanel()
-                            .Grid(column: 1)
-                            .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(4)
-                            .Children(
-                                new TextBlock()
-                                    .Text("appen")
-                                    .FontSize(14)
-                                    .FontWeight(FontWeights.SemiBold),
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => vm.AppInstalledText))
-                                    .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                                    .Visibility(x => x.Binding(() => vm.AppInstalledText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible)),
-                                statusText
-                            ),
-                        new StackPanel()
-                            .Grid(column: 2)
-                            .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(8)
-                            .Children(
-                                // Explicit user action — shown only after a newer version was found.
-                                new Button()
-                                    .MinHeight(32)
-                                    .Padding(new Thickness(10, 6, 10, 6))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Visibility(x => x.Binding(() => vm.AppHasUpdate).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
-                                    .Command(x => x.Binding(() => vm.UpdateAppCommand))
-                                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
-                                    .Content(
-                                        new StackPanel()
-                                            .Orientation(Orientation.Horizontal)
-                                            .Spacing(8)
-                                            .Children(
-                                                new ProgressRing()
-                                                    .Width(14)
-                                                    .Height(14)
-                                                    .IsActive(x => x.Binding(() => vm.AppBusy))
-                                                    .Visibility(x => x.Binding(() => vm.AppBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
-                                                new TextBlock()
-                                                    .Text(x => x.Binding(() => vm.AppBusy).Convert(b => b ? "Uppdaterar..." : "Uppdatera nu"))
-                                                    .FontSize(14)
-                                                    .FontWeight(FontWeights.SemiBold)
-                                            )
-                                    ),
-                                new Button()
-                                    .MinHeight(32)
-                                    .Padding(new Thickness(10, 6, 10, 6))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Command(x => x.Binding(() => vm.CheckAppCommand))
-                                    .IsEnabled(x => x.Binding(() => vm.AppBusy).Convert(b => !b))
-                                    .Content(
-                                        new StackPanel()
-                                            .Orientation(Orientation.Horizontal)
-                                            .Spacing(8)
-                                            .Children(
-                                                new FontIcon().Glyph("\uE895").FontSize(12),
-                                                new TextBlock()
-                                                    .Text(x => x.Binding(() => vm.AppCheckText))
-                                                    .FontSize(14)
-                                            )
-                                    )
-                            )
-                    )
-            );
-    }
-
-    /// <summary>One settings card for a single tool (yt-dlp or ffmpeg).</summary>
+    /// <summary>One settings card for a single tool (yt-dlp or ffmpeg) — shared builder.</summary>
     private static Border BuildToolCard(ToolSettingsModel tool)
-    {
-        var statusText = new TextBlock()
-            .Text(x => x.Binding(() => tool.StatusText))
-            .FontSize(12)
-            .TextWrapping(TextWrapping.Wrap)
-            .Foreground(x => x.Binding(() => tool.StatusText).Convert(s =>
-                string.IsNullOrEmpty(s)
-                    ? BrushFromResource("VpTextSecondaryBrush", VpColors.SecondaryFallback)
-                    : s.Contains("misslyckades")
-                        ? BrushFromResource("VpErrorBrush", VpColors.Base("error").Solid)
-                        : s.StartsWith("Ny version tillgänglig", StringComparison.Ordinal)
-                            ? BrushFromResource("VpWarningBrush", VpColors.Base("warning").Solid)
-                            : BrushFromResource("VpTextSecondaryBrush", VpColors.SecondaryFallback)))
-            .Visibility(x => x.Binding(() => tool.StatusText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
-        AutomationProperties.SetLiveSetting(statusText, AutomationLiveSetting.Assertive);
+        => Shared.SharedSettingsUi.BuildToolCard(tool);
 
-        return new Border()
-            .DataContext(tool)
-            .CornerRadius(new CornerRadius(10))
-            .Padding(new Thickness(12, 10, 12, 10))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-            .BorderThickness(new Thickness(1))
-            .Child(
-                new Grid()
-                    .ColumnDefinitions(
-                        new ColumnDefinition { Width = GridLength.Auto },
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = GridLength.Auto }
-                    )
-                    .ColumnSpacing(12)
-                    .Children(
-                        new Border()
-                            .Grid(column: 0)
-                            .Width(36)
-                            .Height(36)
-                            .CornerRadius(new CornerRadius(8))
-                            .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
-                            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-                            .BorderThickness(new Thickness(1))
-                            .Child(
-                                new FontIcon()
-                                    .Glyph(tool.Glyph)
-                                    .FontSize(16)
-                                    .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .VerticalAlignment(VerticalAlignment.Center)
-                            ),
-                        new StackPanel()
-                            .Grid(column: 1)
-                            .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(4)
-                            .Children(
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => tool.Title))
-                                    .FontSize(14)
-                                    .FontWeight(FontWeights.SemiBold),
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => tool.InstalledText))
-                                    .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
-                                // State-colored status line: errors red, an available update
-                                // amber, everything else neutral secondary. Assertive live
-                                // region (#55): a failed check or an available update should
-                                // be announced immediately.
-                                statusText
-                            ),
-                        new StackPanel()
-                            .Grid(column: 2)
-                            .VerticalAlignment(VerticalAlignment.Center)
-                            .Spacing(8)
-                            .Children(
-                                // Contextual action: only shown when there is something to
-                                // update/fetch — a disabled "Senaste" status button was
-                                // replaced by the state-colored status line above.
-                                new Button()
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(10, 6, 10, 6))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Visibility(x => x.Binding(() => tool.HasUpdate).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
-                                    .Command(x => x.Binding(() => tool.UpdateCommand))
-                                    .IsEnabled(x => x.Binding(() => tool.CanUpdate))
-                                    .Content(
-                                        new TextBlock()
-                                            .Text(x => x.Binding(() => tool.InstalledVersion).Convert(v => v is null ? "Hämta" : "Uppdatera"))
-                                            .FontSize(14)
-                                            .FontWeight(FontWeights.SemiBold)
-                                    ),
-                                new Button()
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(10, 6, 10, 6))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Command(x => x.Binding(() => tool.CheckCommand))
-                                    .IsEnabled(x => x.Binding(() => tool.Busy).Convert(b => !b))
-                                    .Content(
-                                        new StackPanel()
-                                            .Orientation(Orientation.Horizontal)
-                                            .Spacing(8)
-                                            .Children(
-                                                new ProgressRing()
-                                                    .Width(14)
-                                                    .Height(14)
-                                                    .IsActive(x => x.Binding(() => tool.Busy))
-                                                    .Visibility(x => x.Binding(() => tool.Busy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
-                                                new TextBlock()
-                                                    .Text(x => x.Binding(() => tool.Busy).Convert(b => b ? "Hämtar..." : "Kontrollera uppdatering"))
-                                                    .FontSize(14)
-                                            )
-                                    )
-                            )
-                    )
-            );
-    }
-
-    /// <summary>One settings row: label on the left, control right-aligned — the standard
-    /// app-settings layout at full card width (the old narrow right column clipped controls).</summary>
+    /// <summary>One settings row: label on the left, control right-aligned — shared builder.</summary>
     private static Grid BuildSettingRow(string label, FrameworkElement control)
-    {
-        return new Grid()
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto }
-            )
-            .ColumnSpacing(12)
-            .Children(
-                new TextBlock()
-                    .Text(label)
-                    .FontSize(14)
-                    .VerticalAlignment(VerticalAlignment.Center),
-                control
-                    .HorizontalAlignment(HorizontalAlignment.Right)
-                    .VerticalAlignment(VerticalAlignment.Center)
-            );
-    }
+        => Shared.SharedSettingsUi.BuildSettingRow(label, control);
 
     /// <summary>Library settings card: delete-mode toggle plus video resolution/framerate.</summary>
     private static Border BuildLibrarySettingsCard(SettingsViewModel vm)
@@ -3909,427 +3407,6 @@ public sealed partial class MainPage : Page
 
 
 
-    private static Border BuildMissingToolsCard(MainViewModel vm)
-    {
-        var installStatusText = new TextBlock()
-            .Text(x => x.Binding(() => vm.InstallStatus))
-            .FontSize(12)
-            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-            .Visibility(x => x.Binding(() => vm.InstallStatus).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible));
-
-        // Polite live region (#55): the visible status embeds (N%), which changes per
-        // download chunk — the live region binds to the phase-only text on a transparent
-        // element sharing its cell, so screen readers announce the phase once, never
-        // the per-chunk percent.
-        var installPhaseLive = new TextBlock()
-            .Text(x => x.Binding(() => vm.InstallPhase))
-            .Opacity(0);
-        AutomationProperties.SetLiveSetting(installPhaseLive, AutomationLiveSetting.Polite);
-
-        return new Border()
-            .CornerRadius(new CornerRadius(12))
-            .Padding(new Thickness(16))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpWarningBorderBrush"))
-            .BorderThickness(new Thickness(1))
-            .Visibility(x => x.Binding(() => vm.ToolsReady).Convert(ready => ready ? Visibility.Collapsed : Visibility.Visible))
-            .Child(
-                new StackPanel()
-                    .Spacing(8)
-                    .Children(
-                        new StackPanel()
-                            .Orientation(Orientation.Horizontal)
-                            .Spacing(8)
-                            .VerticalAlignment(VerticalAlignment.Center)
-                            .Children(
-                                new FontIcon()
-                                    .Glyph("\uE7BA")
-                                    .FontSize(16)
-                                    .Foreground(ThemeResource.Get<Brush>("VpWarningBrush")),
-                                new TextBlock()
-                                    .Text("Saknade verktyg")
-                                    .FontSize(14)
-                                    .FontWeight(FontWeights.SemiBold)
-                            ),
-                        new TextBlock()
-                            .Text("Vid nedladdning krävs yt-dlp och ffmpeg. Du kan hämta dem direkt här – de sparas lokalt i appen.")
-                            .FontSize(14)
-                            .TextWrapping(TextWrapping.Wrap)
-                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
-                        new StackPanel()
-                            .Orientation(Orientation.Horizontal)
-                            .Spacing(8)
-                            .Children(
-                                new Button()
-                                    .MinHeight(40) // target size: default tier (a11y #54)
-                                    .Padding(new Thickness(14, 9, 14, 9))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Command(x => x.Binding(() => vm.InstallYtDlpCommand))
-                                    .Visibility(x => x.Binding(() => vm.YtDlpMissing).Convert(m => m ? Visibility.Visible : Visibility.Collapsed))
-                                    .Content(
-                                        new StackPanel()
-                                            .Orientation(Orientation.Horizontal)
-                                            .Spacing(8)
-                                            .Children(
-                                                new ProgressRing()
-                                                    .Width(14)
-                                                    .Height(14)
-                                                    .IsActive(x => x.Binding(() => vm.InstallYtDlpBusy))
-                                                    .Visibility(x => x.Binding(() => vm.InstallYtDlpBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
-                                                new TextBlock()
-                                                    .Text("Hämta yt-dlp")
-                                                    .VerticalAlignment(VerticalAlignment.Center)
-                                            )
-                                    ),
-                                new Button()
-                                    .MinHeight(40) // target size: default tier (a11y #54)
-                                    .Padding(new Thickness(14, 9, 14, 9))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Command(x => x.Binding(() => vm.InstallFfmpegCommand))
-                                    .Visibility(x => x.Binding(() => vm.FfmpegMissing).Convert(m => m ? Visibility.Visible : Visibility.Collapsed))
-                                    .Content(
-                                        new StackPanel()
-                                            .Orientation(Orientation.Horizontal)
-                                            .Spacing(8)
-                                            .Children(
-                                                new ProgressRing()
-                                                    .Width(14)
-                                                    .Height(14)
-                                                    .IsActive(x => x.Binding(() => vm.InstallFfmpegBusy))
-                                                    .Visibility(x => x.Binding(() => vm.InstallFfmpegBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed)),
-                                                new TextBlock()
-                                                    .Text("Hämta ffmpeg")
-                                                    .VerticalAlignment(VerticalAlignment.Center)
-                                            )
-                                    )
-                            ),
-                        // Tool install status: visible text + hidden live region in one
-                        // cell (the live element adds no layout size of its own).
-                        new Grid()
-                            .Children(
-                                installStatusText,
-                                installPhaseLive
-                            )
-                    )
-            );
-    }
-
-    private static StackPanel BuildLinkField(MainViewModel vm)
-    {
-        return new StackPanel()
-            .Spacing(8)
-            .Children(
-                new TextBlock()
-                    .Text("YouTube Länk")
-                    .FontSize(14)
-                    .FontWeight(FontWeights.Medium),
-                new Grid()
-                    .ColumnDefinitions(
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = GridLength.Auto }
-                    )
-                    .ColumnSpacing(8)
-                    .Children(
-                        new TextBox()
-                            .Grid(column: 0)
-                            .PlaceholderText("https://www.youtube.com/watch?v=...")
-                            .Text(x => x.Binding(() => vm.Link).TwoWay().UpdateSourceTrigger(UpdateSourceTrigger.PropertyChanged))
-                            .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                            .FontSize(14)
-                            .Padding(new Thickness(12, 10, 12, 10))
-                            .CornerRadius(new CornerRadius(6)),
-                        new Button()
-                            .Grid(column: 1)
-                            .MinHeight(40) // target size: default tier (a11y #54)
-                            .Command(x => x.Binding(() => vm.PasteCommand))
-                            .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                            .Padding(new Thickness(14, 10, 14, 10))
-                            .CornerRadius(new CornerRadius(6))
-                            .Content(
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .Children(
-                                        new FontIcon().Glyph("\uE77F").FontSize(14),
-                                        new TextBlock().Text("Klistra in").FontSize(14).FontWeight(FontWeights.Medium)
-                                    )
-                            )
-                    )
-            );
-    }
-
-    private static StackPanel BuildSavePathField(MainViewModel vm)
-    {
-        return new StackPanel()
-            .Spacing(8)
-            .Children(
-                new TextBlock()
-                    .Text("Spara till mapp")
-                    .FontSize(14)
-                    .FontWeight(FontWeights.Medium),
-                new Grid()
-                    .ColumnDefinitions(
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = GridLength.Auto }
-                    )
-                    .ColumnSpacing(8)
-                    .Children(
-                        new TextBox()
-                            .Grid(column: 0)
-                            .PlaceholderText("Standard / Arbetskatalog (Musik)")
-                            .Text(x => x.Binding(() => vm.SavePathDisplay))
-                            .IsReadOnly(true)
-                            .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                            .FontSize(14)
-                            .Padding(new Thickness(12, 10, 12, 10))
-                            .CornerRadius(new CornerRadius(6)),
-                        new Button()
-                            .Grid(column: 1)
-                            .MinHeight(40) // target size: default tier (a11y #54)
-                            .Command(x => x.Binding(() => vm.BrowseCommand))
-                            .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                            .Padding(new Thickness(14, 10, 14, 10))
-                            .CornerRadius(new CornerRadius(6))
-                            .Content(
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .Children(
-                                        new FontIcon().Glyph("\uED25").FontSize(14),
-                                        new TextBlock().Text("Bläddra").FontSize(14).FontWeight(FontWeights.Medium)
-                                    )
-                            )
-                    )
-            );
-    }
-
-    /// <summary>MP3/MP4 format switch for one-off downloads (ON = MP3, OFF = MP4).</summary>
-    private static StackPanel BuildSimpleFormatToggle(MainViewModel vm)
-    {
-        return new StackPanel()
-            .Spacing(8)
-            .Children(
-                new TextBlock()
-                    .Text("Format")
-                    .FontSize(12)
-                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
-                new ToggleSwitch()
-                    .IsOn(x => x.Binding(() => vm.IsAudioSelected).TwoWay())
-                    .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                    .OffContent("MP4 (video)")
-                    .OnContent("MP3 (ljud)")
-            );
-    }
-
-    private static Border BuildProgressCard(MainViewModel vm)
-    {
-        var progressLabel = new TextBlock()
-            .Grid(column: 0)
-            .Text(x => x.Binding(() => vm.ProgressLabel))
-            .FontSize(14)
-            .FontWeight(FontWeights.SemiBold);
-
-        // Polite live region (#55): the visible label embeds the percent, which changes
-        // every tick — the live region binds to the phase-only text on a transparent
-        // element in the same Star column (no layout impact). Screen readers announce
-        // each phase once, never the percent.
-        var progressPhaseLive = new TextBlock()
-            .Grid(column: 0)
-            .Text(x => x.Binding(() => vm.ProgressPhase))
-            .Opacity(0);
-        AutomationProperties.SetLiveSetting(progressPhaseLive, AutomationLiveSetting.Polite);
-
-        return new Border()
-            .CornerRadius(new CornerRadius(12))
-            .Padding(new Thickness(16))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-            .BorderThickness(new Thickness(1))
-            .Visibility(x => x.Binding(() => vm.ShowProgress).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
-            .Child(
-                new StackPanel()
-                    .Spacing(8)
-                    .Children(
-                        new Grid()
-                            .ColumnDefinitions(
-                                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                                new ColumnDefinition { Width = GridLength.Auto }
-                            )
-                            .Children(
-                                progressLabel,
-                                progressPhaseLive,
-                                new TextBlock()
-                                    .Grid(column: 1)
-                                    .Text(x => x.Binding(() => vm.ProgressSpeed))
-                                    .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                                    .Visibility(x => x.Binding(() => vm.ProgressSpeed).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
-                            ),
-                        new ProgressBar()
-                            .Height(6)
-                            .CornerRadius(new CornerRadius(3))
-                            .Maximum(100)
-                            .Value(x => x.Binding(() => vm.ProgressPercent))
-                            .IsIndeterminate(x => x.Binding(() => vm.IsProgressIndeterminate)),
-                        new Grid()
-                            .ColumnDefinitions(
-                                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                                new ColumnDefinition { Width = GridLength.Auto }
-                            )
-                            .Children(
-                                new TextBlock()
-                                    .Grid(column: 0)
-                                    .Text(x => x.Binding(() => vm.ProgressMessage))
-                                    .FontSize(12)
-                                    .TextTrimming(TextTrimming.CharacterEllipsis)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                                    .VerticalAlignment(VerticalAlignment.Center)
-                                    .Visibility(x => x.Binding(() => vm.ProgressMessage).Convert(m => string.IsNullOrEmpty(m) ? Visibility.Collapsed : Visibility.Visible)),
-                                new Button()
-                                    .Grid(column: 1)
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(10, 6, 10, 6))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Command(x => x.Binding(() => vm.StopDownloadCommand))
-                                    .Visibility(x => x.Binding(() => vm.IsBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
-                                    .Content(
-                                        new StackPanel()
-                                            .Orientation(Orientation.Horizontal)
-                                            .Spacing(4)
-                                            .Children(
-                                                new FontIcon().Glyph("\uE711").FontSize(12),
-                                                new TextBlock().Text("Avbryt").FontSize(12)
-                                            )
-                                    )
-                            )
-                    )
-            );
-    }
-
-    private static Grid BuildDownloadButton(MainViewModel vm)
-    {
-        return new Grid()
-            .Children(
-                // Download button (visible when not finished)
-                new Button()
-                    .Height(48)
-                    .HorizontalAlignment(HorizontalAlignment.Stretch)
-                    .CornerRadius(new CornerRadius(8))
-                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
-                    .Command(x => x.Binding(() => vm.DownloadCommand))
-                    .IsEnabled(x => x.Binding(() => vm.CanDownload))
-                    .Visibility(x => x.Binding(() => vm.IsFinishedNotBusy).Convert(f => f ? Visibility.Collapsed : Visibility.Visible))
-                    .Content(
-                        new Grid()
-                            .Children(
-                                // Busy State
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .VerticalAlignment(VerticalAlignment.Center)
-                                    .Visibility(x => x.Binding(() => vm.IsBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
-                                    .Children(
-                                        new ProgressRing()
-                                            .Width(18)
-                                            .Height(18)
-                                            .IsActive(true)
-                                            .Foreground(ThemeResource.Get<Brush>("VpAccentFgBrush")),
-                                        new TextBlock()
-                                            .Text("Laddar ner & konverterar...")
-                                            .FontSize(16)
-                                            .FontWeight(FontWeights.SemiBold)
-                                            .VerticalAlignment(VerticalAlignment.Center)
-                                    ),
-
-                                // Normal Ready State
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .VerticalAlignment(VerticalAlignment.Center)
-                                    .Visibility(x => x.Binding(() => vm.IsBusy).Convert(b => b ? Visibility.Collapsed : Visibility.Visible))
-                                    .Children(
-                                        new FontIcon()
-                                            .Glyph("\uE896")
-                                            .FontSize(16),
-                                        new TextBlock()
-                                            .Text(x => x.Binding(() => vm.DownloadButtonText))
-                                            .FontSize(16)
-                                            .FontWeight(FontWeights.SemiBold)
-                                            .VerticalAlignment(VerticalAlignment.Center)
-                                    )
-                            )
-                    ),
-
-                // Finished State: success card with Open file / Open folder / Download another
-                new StackPanel()
-                    .Spacing(8)
-                    .Visibility(x => x.Binding(() => vm.IsFinishedNotBusy).Convert(f => f ? Visibility.Visible : Visibility.Collapsed))
-                    .Children(
-                        // Open file (when the finished path is known)
-                        new Button()
-                            .Height(40)
-                            .HorizontalAlignment(HorizontalAlignment.Stretch)
-                            .CornerRadius(new CornerRadius(8))
-                            .Command(x => x.Binding(() => vm.OpenFileCommand))
-                            .IsEnabled(x => x.Binding(() => vm.HasDestinationFile))
-                            .Visibility(x => x.Binding(() => vm.HasDestinationFile).Convert(h => h ? Visibility.Visible : Visibility.Collapsed))
-                            .Content(
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .Children(
-                                        new FontIcon().Glyph("\uE7F3").FontSize(14),
-                                        new TextBlock().Text("Öppna fil").FontSize(14).FontWeight(FontWeights.SemiBold)
-                                    )
-                            ),
-                        // Two-button row
-                        new Grid()
-                    .ColumnDefinitions(
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
-                    )
-                    .ColumnSpacing(8)
-                    .Children(
-                        new Button()
-                            .Grid(column: 0)
-                            .Height(48)
-                            .HorizontalAlignment(HorizontalAlignment.Stretch)
-                            .CornerRadius(new CornerRadius(8))
-                            .Command(x => x.Binding(() => vm.OpenFolderCommand))
-                            .Content(
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .Children(
-                                        new FontIcon().Glyph("\uED25").FontSize(16),
-                                        new TextBlock().Text("Öppna mapp").FontSize(14).FontWeight(FontWeights.SemiBold)
-                                    )
-                            ),
-                        new Button()
-                            .Grid(column: 1)
-                            .Height(48)
-                            .HorizontalAlignment(HorizontalAlignment.Stretch)
-                            .CornerRadius(new CornerRadius(8))
-                            .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
-                            .Command(x => x.Binding(() => vm.ResetCommand))
-                            .Content(
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .Children(
-                                        new FontIcon().Glyph("\uE73E").FontSize(16),
-                                        new TextBlock().Text("Ladda ner en till").FontSize(14).FontWeight(FontWeights.SemiBold)
-                                    )
-                            )
-                    )
-                    )
-            );
-    }
 }
 
 

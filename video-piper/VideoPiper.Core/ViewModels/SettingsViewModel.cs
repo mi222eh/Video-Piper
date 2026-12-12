@@ -200,23 +200,22 @@ public sealed class ToolSettingsModel : INotifyPropertyChanged
         });
     }
 
+    /// <summary>
+    /// Pluggable UI-posting hook: <see cref="SettingsViewModel.PostToUi"/> is forwarded
+    /// here by the settings view model's constructor. Null in unit tests, where the
+    /// action runs inline.
+    /// </summary>
+    internal static Action<Action>? PostToUi { get; set; }
+
     private static void OnUi(Action action)
     {
-        if (App.MainWindowInstance?.DispatcherQueue is { } queue)
+        if (PostToUi is { } poster)
         {
-            if (queue.HasThreadAccess)
-            {
-                action();
-            }
-            else
-            {
-                queue.TryEnqueue(() => action());
-            }
+            poster(action);
+            return;
         }
-        else
-        {
-            action();
-        }
+
+        action();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -252,14 +251,38 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private string? _appCheckStatus;
     private bool _appBusy;
     private string? _appVersion;
+    private bool _isDark;
 
     private readonly IAppUpdateService _appUpdateService;
     private readonly IToolUpdateService _toolUpdateService;
 
-    public SettingsViewModel(IAppUpdateService appUpdateService, IToolUpdateService toolUpdateService)
+    /// <summary>
+    /// Pluggable UI-posting hook (same pattern as <c>LibraryItem.PostToUi</c>): the app
+    /// wires it to its dispatcher in <c>App.OnLaunched</c>. When null (unit tests) the
+    /// action runs inline, so tests stay synchronous.
+    /// </summary>
+    public static Action<Action>? PostToUi { get; set; }
+
+    /// <summary>
+    /// Pluggable theme hook (dark/light): the app wires it to its theme applier in
+    /// <c>App.OnLaunched</c>. Null in tests (no theme to apply).
+    /// </summary>
+    public static Action<bool>? ApplyTheme { get; set; }
+
+    /// <summary>
+    /// Whether the library-settings card (delete mode + resolution/framerate) is shown.
+    /// The advanced app keeps it; the simple app hides it (one-off downloads have no library).
+    /// </summary>
+    public bool ShowLibrarySettings { get; }
+
+    public SettingsViewModel(IAppUpdateService appUpdateService, IToolUpdateService toolUpdateService, bool showLibrarySettings = true)
     {
         _appUpdateService = appUpdateService;
         _toolUpdateService = toolUpdateService;
+        ShowLibrarySettings = showLibrarySettings;
+        _isDark = PreferencesService.GetTheme() != "light";
+        // Tool rows marshal their observable updates through the same hook the app wires.
+        ToolSettingsModel.PostToUi = PostToUi;
         YtDlp = new ToolSettingsModel("yt-dlp", "yt-dlp", "\uE8D6", toolUpdateService);
         Ffmpeg = new ToolSettingsModel("ffmpeg", "ffmpeg", "\uE95D", toolUpdateService);
         Tools = new[] { YtDlp, Ffmpeg };
@@ -287,6 +310,24 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public ToolSettingsModel YtDlp { get; }
 
     public ToolSettingsModel Ffmpeg { get; }
+
+    /// <summary>
+    /// Dark/light theme state: initialized from the persisted preference, and the setter
+    /// persists + applies it through the pluggable <see cref="ApplyTheme"/> hook. Gives
+    /// both apps' settings pages a theme toggle without any App coupling.
+    /// </summary>
+    public bool IsDark
+    {
+        get => _isDark;
+        set
+        {
+            if (Set(ref _isDark, value))
+            {
+                PreferencesService.SetTheme(value ? "dark" : "light");
+                ApplyTheme?.Invoke(value);
+            }
+        }
+    }
 
     /// <summary>Resolution choices offered in the settings (label + max video height).</summary>
     public static readonly string[] ResolutionLabels =
@@ -455,7 +496,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public string AppCheckText => AppBusy ? "Kontrollerar..." : "Leta efter uppdateringar";
 
-    public string AppUpdateText => AppHasUpdate && _appUpdateService is AppUpdateService s && s.LatestVersion is { } v
+    public string AppUpdateText => AppHasUpdate && _appUpdateService.LatestVersion is { } v
         ? $"Ny version tillgänglig: {v}"
         : "";
 
@@ -478,7 +519,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
 
     /// <summary>Checks the app for updates (read-only). Interactive = show failures.</summary>
-    internal async Task CheckAppAsync(bool interactive)
+    public async Task CheckAppAsync(bool interactive)
     {
         if (AppBusy)
         {
@@ -516,7 +557,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                         AppHasUpdate = false;
                         // Show the real reason on a manual check so a future feed
                         // problem is diagnosable; keep the startup check silent.
-                        var detail = (_appUpdateService as AppUpdateService)?.LastError;
+                        var detail = _appUpdateService.LastError;
                         AppCheckStatus = interactive ? (detail ?? "Uppdateringskontroll misslyckades.") : null;
                         OnPropertyChanged(nameof(AppUpdateText));
                         break;
@@ -538,7 +579,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                 AppBusy = false;
                 if (interactive)
                 {
-                    var detail = (_appUpdateService as AppUpdateService)?.LastError ?? ex.Message.Trim();
+                    var detail = _appUpdateService.LastError ?? ex.Message.Trim();
                     AppCheckStatus = string.IsNullOrEmpty(detail)
                         ? "Uppdateringskontroll misslyckades."
                         : $"Uppdateringskontroll misslyckades: {detail}";
@@ -568,7 +609,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         {
             while (!progressCts.IsCancellationRequested)
             {
-                var pct = (_appUpdateService as AppUpdateService)?.LastProgress;
+                var pct = _appUpdateService.LastProgress;
                 if (pct is int p)
                 {
                     OnUi(() => AppCheckStatus = $"Laddar ner Uppdatering {p}%...");
@@ -606,20 +647,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     private static void OnUi(Action action)
     {
-        if (App.MainWindowInstance?.DispatcherQueue is { } queue)
+        if (PostToUi is { } poster)
         {
-            if (queue.HasThreadAccess)
-            {
-                action();
-            }
-            else
-            {
-                queue.TryEnqueue(() => action());
-            }
+            poster(action);
+            return;
         }
-        else
-        {
-            action();
-        }
+
+        action();
     }
 }

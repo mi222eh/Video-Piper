@@ -6,7 +6,7 @@ namespace VideoPiper.Services;
 /// Pure helpers for the CD-burn feature. Zero COM/Win32/Uno references so they can be
 /// compiled into the MSTest project. The Windows implementation lives in CdBurnService.cs.
 /// </summary>
-internal static class CdBurnHelpers
+public static class CdBurnHelpers
 {
     /// <summary>
     /// ISO9660-illegal characters plus a few extra characters that confuse older CD readers.
@@ -22,7 +22,7 @@ internal static class CdBurnHelpers
     /// <paramref name="maxLength"/> characters, and never returns an empty string
     /// (falls back to "MUSIC" when nothing usable remains).
     /// </summary>
-    internal static string SanitizeDiscName(string? title, int maxLength = 32)
+    public static string SanitizeDiscName(string? title, int maxLength = 32)
     {
         if (string.IsNullOrWhiteSpace(title))
         {
@@ -63,7 +63,7 @@ internal static class CdBurnHelpers
     /// <summary>
     /// Formats a file size for display in Swedish: "0 B", "N kB", "N,N MB", "N,N GB".
     /// </summary>
-    internal static string FormatFileSize(long bytes)
+    public static string FormatFileSize(long bytes)
     {
         if (bytes <= 0)
         {
@@ -96,7 +96,7 @@ internal static class CdBurnHelpers
     /// Free space in bytes on the drive containing <paramref name="dirPath"/>, or
     /// null when the drive is not ready or its state cannot be read.
     /// </summary>
-    internal static long? GetAvailableFreeSpace(string dirPath)
+    public static long? GetAvailableFreeSpace(string dirPath)
     {
         try
         {
@@ -114,7 +114,7 @@ internal static class CdBurnHelpers
     /// <paramref name="requiredBytes"/> free. Fails closed when the drive state
     /// cannot be read — a staging copy that cannot be verified must not start.
     /// </summary>
-    internal static bool HasEnoughFreeSpace(string dirPath, long requiredBytes)
+    public static bool HasEnoughFreeSpace(string dirPath, long requiredBytes)
     {
         if (requiredBytes <= 0)
         {
@@ -131,7 +131,7 @@ internal static class CdBurnHelpers
     /// (invalid or unreadable, i.e. 0/negative) are treated as unsupported media —
     /// a burn must not start on media whose state cannot be verified.
     /// </summary>
-    internal static (CdBurnState State, string Reason) MapMediaState(int mediaState)
+    public static (CdBurnState State, string Reason) MapMediaState(int mediaState)
         => mediaState switch
         {
             1 => (CdBurnState.Ready, string.Empty),                    // BLANK
@@ -152,29 +152,29 @@ internal static class CdBurnHelpers
     // reported by the drive (CD-R ≈ 702.5 MiB = 359,868 user sectors).
 
     /// <summary>Red Book: samples (per channel) in one CD frame.</summary>
-    internal const int CdSamplesPerFrame = 588;
+    public const int CdSamplesPerFrame = 588;
 
     /// <summary>Red Book: PCM bytes per CD frame (588 samples × 2 channels × 16-bit).</summary>
-    internal const int CdBytesPerFrame = 2352;
+    public const int CdBytesPerFrame = 2352;
 
     /// <summary>Red Book: frames per second (44 100 Hz ÷ 588).</summary>
-    internal const int CdFramesPerSecond = 75;
+    public const int CdFramesPerSecond = 75;
 
     /// <summary>Red Book: seconds per minute.</summary>
-    internal const int CdSecondsPerMinute = 60;
+    public const int CdSecondsPerMinute = 60;
 
     /// <summary>Red Book: minimum track length is 1 second (75 frames).</summary>
-    internal const int CdMinTrackFrames = 75;
+    public const int CdMinTrackFrames = 75;
 
     /// <summary>Red Book: the first user-data sector (track 01 pregap base).</summary>
-    internal const int CdFirstUserSector = 0;
+    public const int CdFirstUserSector = 0;
 
     /// <summary>
     /// Converts a Red Book MSF address (minute/second/frame) to an LBA sector number
     /// using the CD formula <c>(m × 60 + s) × 75 + f</c>. Returns -1 for a negative
     /// address.
     /// </summary>
-    internal static int MsfToLba(int minute, int second, int frame)
+    public static int MsfToLba(int minute, int second, int frame)
     {
         if (minute < 0 || second < 0 || frame < 0)
         {
@@ -189,7 +189,7 @@ internal static class CdBurnHelpers
     /// (the first user sector); the CD's +150-sector MSF offset is a presentation
     /// detail and is not applied here.
     /// </summary>
-    internal static (int Minute, int Second, int Frame) LbaToMsf(int lba)
+    public static (int Minute, int Second, int Frame) LbaToMsf(int lba)
     {
         if (lba < 0)
         {
@@ -208,7 +208,7 @@ internal static class CdBurnHelpers
     /// 00:00:00 (the first user sector); the CD's +150-sector MSF offset is a
     /// presentation detail and is not applied here.
     /// </summary>
-    internal static string FormatCdTime(int lba)
+    public static string FormatCdTime(int lba)
     {
         var (minute, second, _) = LbaToMsf(lba);
         return $"{minute:00}:{second:00}";
@@ -225,7 +225,7 @@ internal static class CdBurnHelpers
     /// <param name="trackStartLba">Out: start LBA per track.</param>
     /// <param name="trackEndLba">Out: end LBA per track (exclusive).</param>
     /// <returns>Total audio frames across all tracks.</returns>
-    internal static int ComputeTrackLayout(
+    public static int ComputeTrackLayout(
         IReadOnlyList<int> trackFrames,
         out IReadOnlyList<int> trackStartLba,
         out IReadOnlyList<int> trackEndLba)
@@ -250,7 +250,7 @@ internal static class CdBurnHelpers
     /// True when the given track frame counts fit on a blank CD-R of
     /// <paramref name="mediaCapacityFrames"/> frames (lead-out reserved).
     /// </summary>
-    internal static bool AudioFitsOnMedia(IReadOnlyList<int> trackFrames, int mediaCapacityFrames)
+    public static bool AudioFitsOnMedia(IReadOnlyList<int> trackFrames, int mediaCapacityFrames)
     {
         var total = 0;
         foreach (var f in trackFrames)
@@ -267,7 +267,7 @@ internal static class CdBurnHelpers
     /// is the number of tracks. Used by the audio-CD burn path to report real per-track
     /// progress (#48).
     /// </summary>
-    internal static CdBurnProgress TrackProgress(
+    public static CdBurnProgress TrackProgress(
         int currentTrackIndex,
         int total,
         string fileName,
