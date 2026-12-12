@@ -32,7 +32,7 @@ APP_VERSION_FALLBACK = "3.4.0"
 KNOWN_APPS = (
     # (key, exe, display name, install dir name, Start-menu/desktop shortcut base, reg key suffix)
     ("advanced", "VideoPiper.exe", "Video Piper", "Video Piper", "Video Piper", "VideoPiper"),
-    ("simple", "VideoPiperSimple.exe", "Video Piper", "Video Piper Simple", "Video Piper Simple", "VideoPiperSimple"),
+    ("simple", "VideoPiperSimple.exe", "Video Piper Enkel", "Video Piper Simple", "Video Piper Simple", "VideoPiperSimple"),
 )
 DEFAULT_APP = KNOWN_APPS[0]
 

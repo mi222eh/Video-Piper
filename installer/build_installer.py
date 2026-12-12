@@ -104,22 +104,22 @@ APPS = {
         zip_basename="VideoPiper",
         channel="win",
         csproj="video-piper/VideoPiper/VideoPiper.csproj",
-        src_dirs=("video-piper/VideoPiper", "video-piper/VideoPiper.Core", "video-piper/VideoPiper.UI"),
+        src_dirs=("video-piper/VideoPiper", "video-piper/VideoPiper.Core", "video-piper/VideoPiper.Shared"),
     ),
     "simple": AppConfig(
         key="simple",
-        name="Video Piper",
+        name="Video Piper Enkel",
         exe="VideoPiperSimple.exe",
         pack_id="VideoPiperSimple",
         zip_basename="VideoPiperSimple",
         channel="win-simple",
         csproj="video-piper/VideoPiper.Simple/VideoPiper.Simple.csproj",
-        src_dirs=("video-piper/VideoPiper.Simple", "video-piper/VideoPiper.Core", "video-piper/VideoPiper.UI"),
+        src_dirs=("video-piper/VideoPiper.Simple", "video-piper/VideoPiper.Core", "video-piper/VideoPiper.Shared"),
     ),
 }
 DEFAULT_CHANNEL = APPS["advanced"].channel
 
-SOURCE_EXTS = {".cs", ".xaml", ".csproj", ".props"}
+SOURCE_EXTS = {".cs", ".xaml", ".csproj", ".props", ".targets"}
 
 DEFAULT_TIMESTAMP_URL = "http://timestamp.digicert.com"
 
