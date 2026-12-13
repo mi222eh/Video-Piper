@@ -278,6 +278,14 @@ User settings are stored as JSON files in the shared local data folder (`%APPDAT
 
 The **library index** is separate from preferences: it lives inside the user-chosen library root at `<root>/.videopiper/library.json`, written atomically (temp file + rename) by `LibraryStore`, and is the single source of truth for item status. Media files are organized as `<root>/<Channel>/<Playlist>/` via `ResolveTargetFolder`. `ResolveTargetFolder` sanitizes channel/playlist names with a **platform-independent** invalid-character set (`Path.GetInvalidFileNameChars()` unioned with the Windows set `< > : " | ? *`) so names that are legal on Linux are still safe on Windows; a missing/empty channel falls back to a `Misc` folder.
 
+### 5.5 Declarative State Over Imperative Mutation (new & changed code)
+
+A guideline for new code, not a rewrite mandate for the existing imperative `MainPage.cs` builders:
+
+- **Express state, don't flip flags**: view models expose observable properties (`INotifyPropertyChanged` + the private `Set(ref field, value)` helper) and UI binds to them. State transitions belong in one place — a command or service method — not scattered across event handlers.
+- **DI-managed state**: stateful services are singletons in the `App.OnLaunched` registration graph (see §5.2) and injected via constructor injection. Avoid new static mutable state; the grandfathered statics (pure helpers, `PostToUi`/`OnUi` UI hooks) stay as they are — don't extend the pattern.
+- **Commands, not inline logic**: user actions go through `ICommand` with `CanExecute` refreshed whenever the gating state changes (the `RefreshCanExecute` gotcha in §5.3). Prefer bindings and converters over poking `.Visibility`/`.Text` from handlers. Sanctioned exception: WinUI markup-binding re-evaluation pitfalls — when a binding silently fails to re-evaluate, driving from code is the fallback (see the Uno XAML gotchas in §5.3).
+
 ---
 
 ## 6. Migration Notes: Deno Desktop → Uno Platform
@@ -321,4 +329,5 @@ This project was migrated from a Deno Desktop (TypeScript) backend to a native C
 6. **Library changes**: When touching library behavior, keep the index as the single source of truth — mutate in memory then call `LibraryStore.SaveAsync()`. Route new downloads through the **queue** in `LibraryViewModel` (`EnqueueEntries` → `QueueWorkerAsync` → `LibraryDownloadService.DownloadEntryAsync`); don't spawn parallel downloads or call yt-dlp directly from the UI. Parse any yt-dlp `-J` output via `YtDlpJson` (never a second ad-hoc parser). Keep per-item progress/status updates on the UI thread via the view model's dispatcher helper.
 7. **Testing**: Platform-neutral logic lives in `VideoPiper.Core` and is referenced directly by `video-piper/tests/VideoPiper.Tests` via `<ProjectReference>` (with app-side VMs and `VideoPiper.Shared/Services/FolderPickerService.cs` included directly). `LibraryDualFormatTests.cs` covers path migration and sync. Run with `dotnet test` from `video-piper/` (if the test host is blocked by the environment, a reflection runner over the built test assembly runs the same `[TestMethod]`s in-process). Keep new pure-logic code testable this way. Streaming needs a live check: `StreamService` was verified with yt-dlp+ffmpeg generating HLS and the loopback server serving a playlist/segment; playback itself is Windows-only.
 8. **No Tauri/Deno scaffolding anymore**: the earlier experiments' artifacts (`video-piper/src-tauri/`, `video-piper/dist/`, `node_modules/`, the root Deno-era `.vscode/`) were removed. If similar frontend leftovers ever reappear, treat them as junk — never build, run, or "fix" them; the app is entirely the Uno/C# project.
+9. **Declarative state over imperative mutation** (new & changed code): express state through observables and bindings — view-model properties + the `Set` helper, DI singletons, `ICommand` with refreshed `CanExecute` — and keep state transitions in one place (a command/service method). Avoid new static mutable state and imperative `.Visibility`/`.Text` poking from handlers; don't rewrite the existing imperative `MainPage.cs` builders. Details: §5.5.
 
