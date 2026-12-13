@@ -11,6 +11,13 @@ gitignored `.local/` folder. Facts only: every number and event in the report mu
 come from `git log`, `gh issue list`, or `gh pr list` of this repo — never from
 memory or guesswork.
 
+## Language
+
+Documentation and GitHub-facing text are always in English: README files,
+`docs/`, `AGENTS.md`, PR titles/descriptions, issue text, commit messages, and
+release notes. This does NOT change user-facing application strings, which
+remain Swedish.
+
 ## 1. Gather the facts (before writing anything)
 
 ```bash

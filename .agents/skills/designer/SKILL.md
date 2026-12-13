@@ -10,6 +10,13 @@ It captures the project's design system — extracted from `App.xaml` and
 `MainPage.cs` — together with the Fluent 2 / WinUI 3 rules that those values
 follow. Goal: new surfaces look like they were part of the app from the start.
 
+## Language
+
+Documentation and GitHub-facing text are always in English: README files,
+`docs/`, `AGENTS.md`, PR titles/descriptions, issue text, commit messages, and
+release notes. This does NOT change user-facing application strings, which
+remain Swedish (see the Swedish-strings rule below).
+
 ## When to use
 
 - Adding or restyling a view, card, row, button, or dialog.

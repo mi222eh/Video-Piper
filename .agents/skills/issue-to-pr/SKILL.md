@@ -8,6 +8,13 @@ description: This skill should be used when the user asks to "pick a GitHub issu
 Turn one open GitHub issue into an approved PR that a subagent has reviewed.
 Fast, disciplined loop — not a batch job. One issue, one branch, one PR, one review.
 
+## Language
+
+Documentation and GitHub-facing text are always in English: README files,
+`docs/`, `AGENTS.md`, PR titles/descriptions, issue text, commit messages, and
+release notes. This does NOT change user-facing application strings, which
+remain Swedish.
+
 ## Prerequisites
 
 - `gh` CLI (Windows: `"C:\Program Files\GitHub CLI\gh.exe"`; it is not on PATH).
