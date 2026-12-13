@@ -24,13 +24,10 @@ public sealed partial class MainPage : Page
     private readonly Grid _settingsView;
     private readonly MainViewModel _vm;
     private readonly SettingsViewModel _settingsVm;
-    // Settings view state: which section is shown (0 = Utseende & Video, 1 = Verktyg, 2 = Om)
-    // and the update-banner dismiss state.
+    // Settings view state: which pivot section is shown (0 = Utseende & Video,
+    // 1 = Verktyg, 2 = Om). The app-update state lives in the Verktyg card rows.
     private int _settingsSection;
     private bool _settingsOpen;
-    private Border? _updateBanner;
-    private Action? _syncUpdateBanner;
-    private bool _updateBannerDismissed;
 
     public MainPage()
     {
@@ -38,7 +35,7 @@ public sealed partial class MainPage : Page
         // resolved here from the shared provider.
         _vm = App.Host.Services.GetRequiredService<MainViewModel>();
         _settingsVm = App.Host.Services.GetRequiredService<SettingsViewModel>();
-        _settingsVm.PropertyChanged += OnSettingsVmPropertyChanged;
+        // (The settings VM's update state is bound live by the Verktyg card rows.)
 
         _downloadView = new Grid();
         _settingsView = new Grid();
@@ -68,18 +65,10 @@ public sealed partial class MainPage : Page
         // (the missing-tools card surfaces any install work).
         _ = _vm.InitializeAsync();
 
-        // App-update check: non-blocking, off the UI thread. The result surfaces as a
-        // dismissible banner on the settings page (see SyncUpdateBanner). Silently
-        // skipped for non-Velopack installs (dotnet run / portable).
+        // App-update check: non-blocking, off the UI thread. The result surfaces in
+        // the settings page's Verktyg rows. Silently skipped for non-Velopack
+        // installs (dotnet run / portable).
         _ = _settingsVm.CheckAppAsync(interactive: false);
-    }
-
-    private void OnSettingsVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(SettingsViewModel.AppCheckStatus) or nameof(SettingsViewModel.AppBusy))
-        {
-            SyncUpdateBanner();
-        }
     }
 
     private void ToggleSettings()
@@ -190,264 +179,214 @@ public sealed partial class MainPage : Page
     // ─── Settings view ───────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The simple app's settings page: header (Tillbaka + title + Kontrollera alla),
-    /// a section nav (Utseende & Video / Verktyg / Om) and a scrollable card stack.
-    /// NO library card / delete-mode toggle — one-off downloads have no library.
+    /// The simple app's settings page (600×640 friendly): a clean header (icon back
+    /// button + title), a pivot tab strip (Utseende & Video / Verktyg / Om) and one
+    /// scrollable 520px card column — NO 2-column split, NO nav rail, NO header
+    /// paragraph or accent button. NO library card / delete-mode toggle — one-off
+    /// downloads have no library.
     /// </summary>
     private Grid BuildSettingsView()
     {
-        var header = new Grid()
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                new ColumnDefinition { Width = GridLength.Auto }
-            )
-            .ColumnSpacing(12)
+        // Header: icon-only back button + title. Nothing else lives here.
+        var header = new StackPanel()
+            .Orientation(Orientation.Horizontal)
+            .Spacing(12)
+            .VerticalAlignment(VerticalAlignment.Center)
             .Children(
-                new Button()
-                    .Grid(column: 0)
-                    .MinHeight(40) // target size: default tier (a11y #54)
-                    .VerticalAlignment(VerticalAlignment.Top)
-                    .Padding(new Thickness(12, 8, 12, 8))
-                    .CornerRadius(new CornerRadius(6))
-                    .Command(new RelayCommand(() => { ToggleSettings(); return Task.CompletedTask; }))
-                    .Content(
-                        new StackPanel()
-                            .Orientation(Orientation.Horizontal)
-                            .Spacing(8)
-                            .Children(
-                                new FontIcon().Glyph("\uE72B").FontSize(12),
-                                new TextBlock().Text("Tillbaka").FontSize(14).FontWeight(FontWeights.SemiBold)
-                            )
-                    ),
-                new StackPanel()
-                    .Grid(column: 1)
-                    .Spacing(4)
-                    .Children(
-                        new TextBlock()
-                            .Text("Inställningar")
-                            .FontSize(20)
-                            .FontWeight(FontWeights.SemiBold),
-                        new TextBlock()
-                            .Text("Appen använder egna binärfiler för yt-dlp och ffmpeg – systemets används aldrig. Uppdateringar kontrolleras automatiskt en gång per dag i bakgrunden, eller manuellt via knapparna nedan.")
-                            .FontSize(12)
-                            .TextWrapping(TextWrapping.Wrap)
-                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                    ),
-                new Button()
-                    .Grid(column: 2)
-                    .MinHeight(40) // target size: default tier (a11y #54)
-                    .VerticalAlignment(VerticalAlignment.Top)
-                    .Padding(new Thickness(14, 9, 14, 9))
-                    .CornerRadius(new CornerRadius(6))
-                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
-                    .Command(x => x.Binding(() => _settingsVm.CheckAllCommand))
-                    .Content(
-                        new StackPanel()
-                            .Orientation(Orientation.Horizontal)
-                            .Spacing(8)
-                            .Children(
-                                new FontIcon().Glyph("\uE895").FontSize(12),
-                                new TextBlock().Text(x => x.Binding(() => _settingsVm.CheckAllText)).FontSize(14).FontWeight(FontWeights.SemiBold)
-                            )
-                    )
+                SharedSettingsUi.WithTip(
+                    new Button()
+                        .Width(32)
+                        .Height(32)
+                        .Padding(new Thickness(0))
+                        .CornerRadius(new CornerRadius(6))
+                        .Command(new RelayCommand(() => { ToggleSettings(); return Task.CompletedTask; }))
+                        .Content(new FontIcon().Glyph("\uE72B").FontSize(14)),
+                    "Tillbaka"),
+                new TextBlock()
+                    .Text("Inställningar")
+                    .FontSize(20)
+                    .FontWeight(FontWeights.SemiBold)
+                    .VerticalAlignment(VerticalAlignment.Center)
             );
 
-        // In-page section nav (Fluent settings-pane convention): Utseende & Video / Verktyg / Om.
-        var appearanceStack = new StackPanel()
-            .Spacing(12)
-            .Children(BuildAppearanceCard());
-        var toolsStack = new StackPanel()
-            .Spacing(12)
-            .Children(SharedSettingsUi.BuildToolCard(_settingsVm.YtDlp), SharedSettingsUi.BuildToolCard(_settingsVm.Ffmpeg), SharedSettingsUi.BuildAppUpdateCard(_settingsVm), BuildUpdateBanner());
-        var aboutStack = new StackPanel()
-            .Spacing(12)
-            .Children(
-                new Border()
-                    .CornerRadius(new CornerRadius(10))
-                    .Padding(new Thickness(12, 10, 12, 10))
-                    .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
-                    .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-                    .BorderThickness(new Thickness(1))
-                    .Child(
-                        new StackPanel()
-                            .Spacing(4)
-                            .Children(
-                                new TextBlock().Text("Om").FontSize(14).FontWeight(FontWeights.SemiBold),
-                                new TextBlock()
-                                    .Text("Video Piper Enkel hämtar MP3 och MP4 via sina egna binärfiler (yt-dlp, ffmpeg).")
-                                    .FontSize(12)
-                                    .TextWrapping(TextWrapping.Wrap)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
-                                new TextBlock()
-                                    .Text(x => x.Binding(() => _settingsVm.AppInstalledText))
-                                    .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                            )
-                    ));
-
-        var stacks = new[] { appearanceStack, toolsStack, aboutStack };
-        var sectionNames = new[] { "Utseende & Video", "Verktyg", "Om" };
-        var sectionButtons = new Button[sectionNames.Length];
-        for (var i = 0; i < sectionNames.Length; i++)
+        // "Kontrollera alla" lives in the Verktyg card header as a compact icon button
+        // (refresh glyph ↔ busy ring, swapped in code — D1).
+        var refreshAllIconBtn = new Button()
+            .Width(32)
+            .Height(32)
+            .Padding(new Thickness(0))
+            .CornerRadius(new CornerRadius(6))
+            .Command(x => x.Binding(() => _settingsVm.CheckAllCommand))
+            .IsEnabled(x => x.Binding(() => _settingsVm.IsBusy).Convert(b => !b))
+            .Content(new FontIcon().Glyph("\uE72C").FontSize(14));
+        SharedSettingsUi.WithTip(refreshAllIconBtn, "Kontrollera alla");
+        var refreshAllRing = new ProgressRing()
+            .Width(16)
+            .Height(16)
+            .Visibility(Visibility.Collapsed)
+            .HorizontalAlignment(HorizontalAlignment.Center)
+            .VerticalAlignment(VerticalAlignment.Center);
+        var refreshAllGrid = new Grid().Children(refreshAllIconBtn, refreshAllRing);
+        _settingsVm.PropertyChanged += (_, e) =>
         {
-            var index = i;
-            sectionButtons[i] = new Button()
-                .MinHeight(40) // target size: default tier (a11y #54)
-                .Padding(new Thickness(12, 8, 12, 8))
-                .CornerRadius(new CornerRadius(6))
-                .HorizontalContentAlignment(HorizontalAlignment.Left)
-                .Command(new RelayCommand(() => { _settingsSection = index; SyncSettingsSection(); return Task.CompletedTask; }))
-                .Content(new TextBlock().Text(sectionNames[i]).FontSize(14).FontWeight(FontWeights.SemiBold));
-        }
-
-        void SyncSettingsSection()
-        {
-            for (var i = 0; i < stacks.Length; i++)
+            if (e.PropertyName == nameof(SettingsViewModel.IsBusy))
             {
-                stacks[i].Visibility = i == _settingsSection ? Visibility.Visible : Visibility.Collapsed;
-                sectionButtons[i].Background = i == _settingsSection
-                    ? SharedSettingsUi.BrushFromResource("VpAccentBgBrush", VpColors.AccentTint(0x22))
-                    : new SolidColorBrush(Colors.Transparent);
+                refreshAllRing.IsActive = _settingsVm.IsBusy;
+                refreshAllRing.Visibility = _settingsVm.IsBusy ? Visibility.Visible : Visibility.Collapsed;
+                refreshAllIconBtn.Visibility = _settingsVm.IsBusy ? Visibility.Collapsed : Visibility.Visible;
             }
+        };
+
+        // Section 0 — Utseende & Video: theme + video quality rows, no repeated title.
+        var appearanceCard = SharedSettingsUi.BuildSettingsCard(null, null, null, null, SharedSettingsUi.BuildAppearanceRows(_settingsVm));
+
+        // Section 1 — Verktyg: the salvaged header paragraph as the card subtitle, one
+        // status row per tool + one app-update row (no duplicate update banner).
+        var toolsCard = SharedSettingsUi.BuildSettingsCard(
+            "Verktyg",
+            "Appen använder egna binärfiler för yt-dlp och ffmpeg. Uppdateringar kontrolleras automatiskt en gång per dag.",
+            null,
+            refreshAllGrid,
+            SharedSettingsUi.BuildToolStatusRow(_settingsVm.YtDlp),
+            SharedSettingsUi.BuildRowDivider(),
+            SharedSettingsUi.BuildToolStatusRow(_settingsVm.Ffmpeg),
+            SharedSettingsUi.BuildRowDivider(),
+            SharedSettingsUi.BuildAppUpdateRow(_settingsVm, "Video Piper Enkel"));
+
+        // Section 2 — Om: one crisp card.
+        var aboutCard = SharedSettingsUi.BuildSettingsCard(
+            null,
+            null,
+            null,
+            null,
+            new Grid()
+                .MinHeight(56)
+                .Padding(new Thickness(0, 6, 0, 6))
+                .ColumnDefinitions(
+                    new ColumnDefinition { Width = GridLength.Auto },
+                    new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
+                )
+                .ColumnSpacing(12)
+                .Children(
+                    new Border()
+                        .Grid(column: 0)
+                        .Width(36)
+                        .Height(36)
+                        .CornerRadius(new CornerRadius(8))
+                        .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
+                        .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
+                        .BorderThickness(new Thickness(1))
+                        .VerticalAlignment(VerticalAlignment.Center)
+                        .Child(
+                            new FontIcon()
+                                .Glyph("\uE946")
+                                .FontSize(16)
+                                .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
+                                .HorizontalAlignment(HorizontalAlignment.Center)
+                                .VerticalAlignment(VerticalAlignment.Center)
+                        ),
+                    new StackPanel()
+                        .Grid(column: 1)
+                        .Spacing(2)
+                        .VerticalAlignment(VerticalAlignment.Center)
+                        .Children(
+                            new TextBlock().Text("Video Piper Enkel").FontSize(14).FontWeight(FontWeights.SemiBold),
+                            new TextBlock()
+                                .Text(x => x.Binding(() => _settingsVm.AppInstalledText))
+                                .FontSize(12)
+                                .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                                .Visibility(x => x.Binding(() => _settingsVm.AppInstalledText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible)),
+                            new TextBlock()
+                                .Text("Hämtar YouTube-videor som MP3 eller MP4 via sina egna lokala binärfiler.")
+                                .FontSize(12)
+                                .TextWrapping(TextWrapping.Wrap)
+                                .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+                        )
+                ));
+
+        // Pivot tabs (Win11 language) drive the visible section; code-driven visibility (D1).
+        var stacks = new UIElement[] { appearanceCard, toolsCard, aboutCard };
+        var tabs = SharedSettingsUi.BuildPivotTabs(
+            new[] { "Utseende & Video", "Verktyg", "Om" },
+            index =>
+            {
+                _settingsSection = index;
+                for (var i = 0; i < stacks.Length; i++)
+                {
+                    stacks[i].Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
+                }
+            },
+            out _);
+        _settingsSection = 0;
+        for (var i = 0; i < stacks.Length; i++)
+        {
+            stacks[i].Visibility = i == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        SyncSettingsSection();
+        // ScrollViewer: horizontal scrolling is fully disabled (mode + bar), and the
+        // content keeps an explicit Width = min(520, viewport) — see
+        // SyncSettingsContentWidth.
+        var settingsContent = new Grid()
+            .Width(520)
+            .HorizontalAlignment(HorizontalAlignment.Center)
+            .VerticalAlignment(VerticalAlignment.Top)
+            .Padding(new Thickness(0, 0, 0, 16))
+            .Children(
+                new StackPanel()
+                    .Spacing(12)
+                    .Children(stacks)
+            );
+        var scroll = new ScrollViewer()
+            .VerticalScrollBarVisibility(ScrollBarVisibility.Auto)
+            .HorizontalScrollBarVisibility(ScrollBarVisibility.Disabled)
+            .HorizontalScrollMode(ScrollMode.Disabled)
+            .Content(settingsContent);
+        SyncSettingsContentWidth(scroll, settingsContent);
 
         return new Grid()
             .DataContext(_settingsVm)
-            .Padding(new Thickness(24, 8, 24, 16))
-            .ColumnDefinitions(
-                new ColumnDefinition { Width = GridLength.Auto },
-                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
-            )
-            .ColumnSpacing(16)
+            .Padding(new Thickness(16, 8, 16, 16))
             .RowSpacing(12)
             .RowDefinitions(
-                new RowDefinition { Height = GridLength.Auto },
-                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }
+                new RowDefinition { Height = GridLength.Auto }, // Header
+                new RowDefinition { Height = GridLength.Auto }, // Pivot tabs
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // Scroll content
             )
             .Children(
-                header.Grid(row: 0, column: 0, columnSpan: 2),
-                new StackPanel()
-                    .Grid(row: 1, column: 0)
-                    .Width(160)
-                    .Spacing(4)
-                    .VerticalAlignment(VerticalAlignment.Top)
-                    .Children(sectionButtons),
-                new ScrollViewer()
-                    .Grid(row: 1, column: 1)
-                    .VerticalScrollBarVisibility(ScrollBarVisibility.Auto)
-                    .HorizontalScrollBarVisibility(ScrollBarVisibility.Disabled)
-                    .Content(
-                        new StackPanel()
-                            .MaxWidth(640)
-                            .HorizontalAlignment(HorizontalAlignment.Center)
-                            .VerticalAlignment(VerticalAlignment.Top)
-                            .Padding(new Thickness(0, 0, 0, 16))
-                            .Spacing(12)
-                            .Children(stacks)
-                    )
+                header.Grid(row: 0),
+                tabs
+                    .Grid(row: 1)
+                    .HorizontalAlignment(HorizontalAlignment.Center),
+                scroll.Grid(row: 2)
             );
     }
 
-    /// <summary>Utseende & Video card: dark-mode toggle + resolution/framerate combos.</summary>
-    private Border BuildAppearanceCard()
+    /// <summary>Keeps the settings scroll content at an explicit width = min(520,
+    /// the ScrollViewer's laid-out width), centered. Inside a ScrollViewer the
+    /// available width is unconstrained, so a MaxWidth+Stretch container can measure
+    /// children at an oversized extent (unwrapped text / ToggleSwitch template
+    /// MinWidth) and then center the overflow — the classic right-shift. An explicit
+    /// Width synced to the viewport can never exceed it, so no overflow-centering
+    /// offset is possible. The view is built lazily before the Grid is attached, so
+    /// the width is only known after first layout — sync from ActualWidth on
+    /// LayoutUpdated (ViewportWidth is unreliable in this Uno build) + SizeChanged.</summary>
+    private static void SyncSettingsContentWidth(ScrollViewer sv, FrameworkElement content)
     {
-        var themeToggle = new ToggleSwitch()
-            .IsOn(x => x.Binding(() => _settingsVm.IsDark).TwoWay())
-            .OffContent("Ljust läge")
-            .OnContent("Mörkt läge");
-
-        var resolutionCombo = new ComboBox()
-            .ItemsSource(SettingsViewModel.ResolutionLabels)
-            .SelectedIndex(x => x.Binding(() => _settingsVm.ResolutionIndex).TwoWay())
-            .Width(140);
-
-        var framerateCombo = new ComboBox()
-            .ItemsSource(SettingsViewModel.FramerateLabels)
-            .SelectedIndex(x => x.Binding(() => _settingsVm.FramerateIndex).TwoWay())
-            .Width(140);
-
-        return new Border()
-            .DataContext(_settingsVm)
-            .CornerRadius(new CornerRadius(10))
-            .Padding(new Thickness(12, 10, 12, 10))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-            .BorderThickness(new Thickness(1))
-            .Child(
-                new StackPanel()
-                    .Spacing(8)
-                    .Children(
-                        new Grid()
-                            .ColumnDefinitions(
-                                new ColumnDefinition { Width = GridLength.Auto },
-                                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
-                            )
-                            .ColumnSpacing(12)
-                            .Children(
-                                new Border()
-                                    .Grid(column: 0)
-                                    .Width(36)
-                                    .Height(36)
-                                    .CornerRadius(new CornerRadius(8))
-                                    .Background(ThemeResource.Get<Brush>("VpSurfaceAltBrush"))
-                                    .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-                                    .BorderThickness(new Thickness(1))
-                                    .Child(
-                                        new FontIcon()
-                                            .Glyph("\uE771")
-                                            .FontSize(16)
-                                            .Foreground(ThemeResource.Get<Brush>("VpAccentBrush"))
-                                            .HorizontalAlignment(HorizontalAlignment.Center)
-                                            .VerticalAlignment(VerticalAlignment.Center)
-                                    ),
-                                new StackPanel()
-                                    .Grid(column: 1)
-                                    .Spacing(4)
-                                    .Children(
-                                        new TextBlock().Text("Utseende & Video").FontSize(14).FontWeight(FontWeights.SemiBold),
-                                        new TextBlock().Text("Tema samt video-kvalitet och bildfrekvens för nya nedladdningar.")
-                                            .FontSize(12)
-                                            .TextWrapping(TextWrapping.Wrap)
-                                            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                                    )
-                            ),
-                        SharedSettingsUi.BuildSettingRow("Mörkt läge", themeToggle),
-                        SharedSettingsUi.BuildSettingRow("Upplösning", resolutionCombo),
-                        SharedSettingsUi.BuildSettingRow("Bildfrekvens", framerateCombo)
-                    )
-            );
-    }
-
-    /// <summary>
-    /// Builds the app-update banner (dismissible, non-modal) via the shared builder and
-    /// mirrors its state from the SettingsViewModel.
-    /// </summary>
-    private Border BuildUpdateBanner()
-    {
-        (_updateBanner, _syncUpdateBanner) = SharedSettingsUi.BuildUpdateBanner(
-            _settingsVm,
-            onDismiss: () => _updateBannerDismissed = true);
-        return _updateBanner;
-    }
-
-    /// <summary>Mirrors the VM's app-update state into the banner.</summary>
-    private void SyncUpdateBanner()
-    {
-        if (_updateBannerDismissed || _syncUpdateBanner is null)
+        void Sync()
         {
-            if (_updateBanner is { } b)
+            var available = sv.ActualWidth > 0 ? sv.ActualWidth : sv.ViewportWidth;
+            var w = Math.Min(520, available);
+            if (w > 0 && Math.Abs(content.Width - w) > 0.5)
             {
-                b.Visibility = Visibility.Collapsed;
+                content.Width = w;
             }
-            return;
         }
 
-        _syncUpdateBanner();
+        sv.Loaded += (_, _) => Sync();
+        sv.LayoutUpdated += (_, _) => Sync();
+        sv.SizeChanged += (_, _) => Sync();
+        Sync();
     }
-
     // ─── Simple download card builders (moved from the advanced app's MainPage) ──
 
     private static Border BuildErrorCard(MainViewModel vm)
