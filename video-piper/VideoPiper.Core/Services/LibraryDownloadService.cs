@@ -248,7 +248,9 @@ public sealed class LibraryDownloadService : ILibraryDownloadService
     private static readonly Regex ProgressRegex = new(
         @"\[download\]\s+([\d.]+)%", RegexOptions.Compiled);
 
-    /// <summary>Runs yt-dlp, streams stdout lines (reporting download percent when recognized), and returns the full stdout.</summary>
+    /// <summary>Runs yt-dlp, streams stdout lines (reporting download percent when recognized), and returns the full stdout.
+    /// Transient failures (network blips, HTTP 429/5xx, timeouts) are retried up to <see cref="YtDlpRetry.MaxAttempts"/>
+    /// attempts with exponential backoff; each retry is surfaced through <paramref name="onLine"/>.</summary>
     private static async Task<string> RunYtDlpAsync(
         string ytDlpPath,
         string arguments,
@@ -257,9 +259,35 @@ public sealed class LibraryDownloadService : ILibraryDownloadService
         Action<double>? onPercent = null,
         Action<string>? onLine = null)
     {
+        var isRetryAttempt = false;
+        return await YtDlpRetry.RunAsync(
+            ct => RunYtDlpCoreWithReparseRetryAsync(ytDlpPath, arguments, workingDirectory, ct, onPercent, onLine, isRetryAttempt),
+            cancellationToken,
+            onRetry: attempt =>
+            {
+                isRetryAttempt = true;
+                onLine?.Invoke($"Försöker igen ({attempt}/{YtDlpRetry.MaxAttempts - 1})");
+            });
+    }
+
+    /// <summary>
+    /// One yt-dlp run, with the WinError-448 (untrusted reparse point) fallback: the child
+    /// fails at CreateProcess time before any output, so a clean retry in the safe
+    /// fallback directory is safe. <paramref name="isRetryAttempt"/> suppresses the
+    /// transient stdout noise of a failed yt-dlp attempt — the retry line replaces it.
+    /// </summary>
+    private static async Task<string> RunYtDlpCoreWithReparseRetryAsync(
+        string ytDlpPath,
+        string arguments,
+        string workingDirectory,
+        CancellationToken cancellationToken,
+        Action<double>? onPercent,
+        Action<string>? onLine,
+        bool isRetryAttempt)
+    {
         try
         {
-            return await RunYtDlpCoreAsync(ytDlpPath, arguments, workingDirectory, cancellationToken, onPercent, onLine);
+            return await RunYtDlpCoreAsync(ytDlpPath, arguments, workingDirectory, cancellationToken, onPercent, onLine, isRetryAttempt);
         }
         catch (InvalidOperationException ex) when (IsUntrustedReparsePoint(ex))
         {
@@ -270,7 +298,7 @@ public sealed class LibraryDownloadService : ILibraryDownloadService
             var safeDir = SafeWorkingDirectory.Resolve(null);
             Log.For(typeof(LibraryDownloadService)).LogWarning(
                 "WinError 448 med arbetsmapp {0} — provar säker mapp {1}", workingDirectory, safeDir);
-            return await RunYtDlpCoreAsync(ytDlpPath, arguments, safeDir, cancellationToken, onPercent, onLine);
+            return await RunYtDlpCoreAsync(ytDlpPath, arguments, safeDir, cancellationToken, onPercent, onLine, isRetryAttempt);
         }
     }
 
@@ -288,7 +316,8 @@ public sealed class LibraryDownloadService : ILibraryDownloadService
         string workingDirectory,
         CancellationToken cancellationToken,
         Action<double>? onPercent = null,
-        Action<string>? onLine = null)
+        Action<string>? onLine = null,
+        bool isRetryAttempt = false)
     {
         var psi = new ProcessStartInfo(ytDlpPath, arguments)
         {
@@ -329,7 +358,10 @@ public sealed class LibraryDownloadService : ILibraryDownloadService
         {
             output.AppendLine(line);
 
-            onLine?.Invoke(line);
+            if (!isRetryAttempt)
+            {
+                onLine?.Invoke(line);
+            }
 
             var match = ProgressRegex.Match(line);
             if (match.Success && onPercent is not null)
