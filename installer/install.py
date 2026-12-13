@@ -17,7 +17,7 @@ from pathlib import Path
 APP_URL = "https://github.com/mi222eh/Video-Piper"
 # Fallback version only; the real version is read from the installed exe
 # (see detect_version) so Add/Remove Programs never shows a stale version.
-APP_VERSION_FALLBACK = "3.4.2"
+APP_VERSION_FALLBACK = "3.4.3"
 
 
 # --------------------------------------------------------------------------- #

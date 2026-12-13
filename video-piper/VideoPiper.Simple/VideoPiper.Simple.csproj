@@ -11,7 +11,7 @@
     <Company>Video Piper</Company>
     <Product>Video Piper Enkel</Product>
     <AssemblyTitle>Video Piper Enkel</AssemblyTitle>
-    <FileVersion>3.4.2.0</FileVersion>
+    <FileVersion>3.4.3.0</FileVersion>
 
     <OutputType>Exe</OutputType>
     <UnoSingleProject>true</UnoSingleProject>
@@ -25,8 +25,8 @@
     <!-- App Identifier -->
     <ApplicationId>com.videopiper.simple</ApplicationId>
     <!-- Versions -->
-    <ApplicationDisplayVersion>3.4.2</ApplicationDisplayVersion>
-    <ApplicationVersion>11</ApplicationVersion>
+    <ApplicationDisplayVersion>3.4.3</ApplicationDisplayVersion>
+    <ApplicationVersion>12</ApplicationVersion>
     <!-- Package Publisher -->
     <ApplicationPublisher>Video Piper</ApplicationPublisher>
     <!-- Package Description -->
