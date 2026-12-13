@@ -26,6 +26,9 @@
     <Compile Include="..\..\VideoPiper\ViewModels\LibraryViewModel.cs" Link="ViewModels\%(Filename)%(Extension)" />
     <Compile Include="..\..\VideoPiper\ViewModels\LibraryViewModel.Queue.cs" Link="ViewModels\%(Filename)%(Extension)" />
     <Compile Include="..\..\VideoPiper\ViewModels\LibraryQueueEntry.cs" Link="ViewModels\%(Filename)%(Extension)" />
+    <!-- ShellViewModel (#102 theme single-source): compiled directly so its IsDark
+         can be tested against SettingsViewModel without a UI. -->
+    <Compile Include="..\..\VideoPiper\ViewModels\ShellViewModel.cs" Link="ViewModels\%(Filename)%(Extension)" />
     <Compile Include="..\..\VideoPiper.Shared\Services\FolderPickerService.cs" Link="Services\%(Filename)%(Extension)" />
   </ItemGroup>
 

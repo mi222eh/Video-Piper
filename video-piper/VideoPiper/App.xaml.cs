@@ -113,10 +113,11 @@ public partial class App : Application
         // COMException in the WinRT binding layer.
         Models.LibraryItem.PostToUi = PostToUiThread;
 
-        // SettingsViewModel lives in VideoPiper.Core (no App reference), so its UI-thread
-        // marshal and theme application go through pluggable static hooks wired here.
+        // SettingsViewModel lives in VideoPiper.Core (no App reference), so its
+        // UI-thread marshal goes through the pluggable hook wired here. The theme
+        // state is single-sourced in PreferencesService (#102): the service raises
+        // ThemeChanged and this app applies the window theme below.
         ViewModels.SettingsViewModel.PostToUi = PostToUiThread;
-        ViewModels.SettingsViewModel.ApplyTheme = SetTheme;
 #if WINDOWS
         // The shared folder picker needs a window handle to parent its dialog to.
         Services.FolderPickerService.GetMainWindow = () => MainWindowInstance;
@@ -147,8 +148,11 @@ public partial class App : Application
             rootFrame.Navigate(typeof(MainPage), args.Arguments);
         }
 
-        var savedTheme = Services.PreferencesService.GetTheme();
-        SetTheme(savedTheme != "light");
+        // Single source for the theme state (#102): every SetTheme call (any surface —
+        // title-strip glyph, settings toggle, Ctrl+T) repaints through this
+        // subscription; the startup call applies the persisted theme once.
+        Services.PreferencesService.ThemeChanged += OnThemeChanged;
+        SetTheme(Services.PreferencesService.GetTheme() != "light");
 
         // Remember + restore the window size (shared helper; per-app keys, spec §6).
         Shared.SharedThemeHelper.ConfigureWindowSize(MainWindow, isSimple: false, defaultW: 1060, defaultH: 740);
@@ -158,10 +162,13 @@ public partial class App : Application
         MainWindow.Activate();
     }
 
-
+    /// <summary>Applies the window theme. Subscribed to <see cref="Services.PreferencesService.ThemeChanged"/>
+    /// so every persisted toggle (title-strip glyph, settings toggle, Ctrl+T) repaints
+    /// without a restart (#102).</summary>
     public static void SetTheme(bool isDark)
         => Shared.SharedThemeHelper.ApplyTheme(MainWindowInstance, isDark);
 
+    private static void OnThemeChanged(string? theme) => SetTheme(theme != "light");
 
     /// <summary>
     /// Invoked when Navigation to a certain page fails
