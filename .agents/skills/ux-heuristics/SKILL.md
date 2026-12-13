@@ -16,6 +16,13 @@ Grounded in the 2026-12 UX research + audit (`.local/ux-research.md`) and the
 repo's measured baselines — essential findings are **embedded below**, since the
 `.local/` paths are gitignored/per-machine (see Pointers).
 
+## Language
+
+Documentation and GitHub-facing text are always in English: README files,
+`docs/`, `AGENTS.md`, PR titles/descriptions, issue text, commit messages, and
+release notes. This does NOT change user-facing application strings, which
+remain Swedish (see the Swedish-strings rule below).
+
 ## When to use
 
 - Building a new view, screen, or feature surface.

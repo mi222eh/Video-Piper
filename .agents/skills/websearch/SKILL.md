@@ -10,6 +10,13 @@ API key, no external dependencies beyond the Python standard library. Use it to
 look up documentation, find GitHub issues/PRs, check Stack Overflow answers, or
 verify a claim before acting on it.
 
+## Language
+
+Documentation and GitHub-facing text are always in English: README files,
+`docs/`, `AGENTS.md`, PR titles/descriptions, issue text, commit messages, and
+release notes. This does NOT change user-facing application strings, which
+remain Swedish.
+
 ## When to use
 
 - Looking up library/API documentation (e.g., "Uno Platform TabView items",

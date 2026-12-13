@@ -10,6 +10,13 @@ Query YouTube from the terminal using `yt-dlp` — the exact engine Video-Piper'
 resolves to sane metadata *before* relying on it in the app, and is faster than
 launching the desktop app for a quick check.
 
+## Language
+
+Documentation and GitHub-facing text are always in English: README files,
+`docs/`, `AGENTS.md`, PR titles/descriptions, issue text, commit messages, and
+release notes. This does NOT change user-facing application strings, which
+remain Swedish.
+
 ## When to use
 
 - Verifying a YouTube search query returns real results (id/title/channel/duration).
