@@ -1,4 +1,4 @@
-param([int]$W, [int]$H)
+param([int]$W, [int]$H, [string]$ProcName = 'VideoPiper')
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
 $ErrorActionPreference = 'Stop'
 Add-Type @"
@@ -10,7 +10,7 @@ public class Rz {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
 }
 "@
-$p = Get-Process -Name VideoPiper -ErrorAction SilentlyContinue | Select-Object -First 1
+$p = Get-Process -Name $ProcName -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $p) { Write-Host 'NO APP'; exit 1 }
 $h = $p.MainWindowHandle
 $SWP_NOMOVE = 0x0002; $SWP_NOZORDER = 0x0004; $SWP_NOACTIVATE = 0x0010

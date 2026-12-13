@@ -1,8 +1,8 @@
-param([string]$Keys)
+param([string]$Keys, [string]$ProcName = 'VideoPiper')
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..\..')).Path
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
-$p = Get-Process -Name VideoPiper -ErrorAction SilentlyContinue | Select-Object -First 1
+$p = Get-Process -Name $ProcName -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $p) { Write-Host 'NO APP'; exit 1 }
 Add-Type @"
 using System;
