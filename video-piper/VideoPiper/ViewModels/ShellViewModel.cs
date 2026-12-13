@@ -32,8 +32,8 @@ public sealed class ShellViewModel : INotifyPropertyChanged
     public ICommand ToggleSettingsCommand { get; }
     public ShellViewModel()
     {
-        var savedTheme = PreferencesService.GetTheme();
-        _isDark = savedTheme != "light";
+        _isDark = PreferencesService.GetTheme() != "light";
+        PreferencesService.ThemeChanged += OnThemeChanged;
 
         ToggleThemeCommand = new RelayCommand(ToggleTheme);
         ToggleSettingsCommand = new RelayCommand(() => SettingsOpen = !SettingsOpen);
@@ -130,11 +130,20 @@ public sealed class ShellViewModel : INotifyPropertyChanged
         set => Set(ref _queueState, value);
     }
 
+    /// <summary>
+    /// Dark/light theme state for the title-strip glyph, single-sourced from
+    /// <see cref="PreferencesService"/> (#102): refreshed on every
+    /// <see cref="PreferencesService.ThemeChanged"/> event, so the glyph follows the
+    /// settings toggle (and vice versa) without a restart.
+    /// </summary>
     public bool IsDark
     {
         get => _isDark;
         private set => Set(ref _isDark, value);
     }
+
+    private void OnThemeChanged(string? theme)
+        => IsDark = PreferencesService.GetTheme() != "light";
 
     /// <summary>Whether the settings (Inställningar) page is open.</summary>
     public bool SettingsOpen
@@ -145,9 +154,8 @@ public sealed class ShellViewModel : INotifyPropertyChanged
 
     private void ToggleTheme()
     {
-        IsDark = !IsDark;
-        PreferencesService.SetTheme(IsDark ? "dark" : "light");
-        App.SetTheme(IsDark);
+        // Persists + notifies (ThemeChanged) + applies via the app's apply hook (#102).
+        PreferencesService.SetTheme(IsDark ? "light" : "dark");
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

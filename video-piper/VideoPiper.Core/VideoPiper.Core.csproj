@@ -11,6 +11,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Test seam: the test project compiles app-side VMs directly and pins the
+         internals (SettingsViewModel.ResolveAppVersion, #101). -->
+    <InternalsVisibleTo Include="VideoPiper.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Used by the ambient Log facade (version via central package management). -->
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>

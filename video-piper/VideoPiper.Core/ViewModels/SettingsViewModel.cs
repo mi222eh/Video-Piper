@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows.Input;
 using VideoPiper.Services;
@@ -265,12 +267,6 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public static Action<Action>? PostToUi { get; set; }
 
     /// <summary>
-    /// Pluggable theme hook (dark/light): the app wires it to its theme applier in
-    /// <c>App.OnLaunched</c>. Null in tests (no theme to apply).
-    /// </summary>
-    public static Action<bool>? ApplyTheme { get; set; }
-
-    /// <summary>
     /// Whether the library-settings card (delete mode + resolution/framerate) is shown.
     /// The advanced app keeps it; the simple app hides it (one-off downloads have no library).
     /// </summary>
@@ -281,7 +277,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
         _appUpdateService = appUpdateService;
         _toolUpdateService = toolUpdateService;
         ShowLibrarySettings = showLibrarySettings;
-        _isDark = PreferencesService.GetTheme() != "light";
+        PreferencesService.ThemeChanged += OnThemeChanged;
         // Tool rows marshal their observable updates through the same hook the app wires.
         ToolSettingsModel.PostToUi = PostToUi;
         YtDlp = new ToolSettingsModel("yt-dlp", "yt-dlp", "\uE8D6", toolUpdateService);
@@ -313,21 +309,32 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     public ToolSettingsModel Ffmpeg { get; }
 
     /// <summary>
-    /// Dark/light theme state: initialized from the persisted preference, and the setter
-    /// persists + applies it through the pluggable <see cref="ApplyTheme"/> hook. Gives
-    /// both apps' settings pages a theme toggle without any App coupling.
+    /// Dark/light theme state, single-sourced from <see cref="PreferencesService"/>
+    /// (#102): the getter reads the persisted theme live, and every
+    /// <see cref="PreferencesService.ThemeChanged"/> event resyncs this flag so the
+    /// toggle agrees with the title-strip glyph (Ctrl+T) without a restart. The
+    /// setter persists through the service, which applies + notifies the rest.
     /// </summary>
     public bool IsDark
     {
-        get => _isDark;
+        get => PreferencesService.GetTheme() != "light";
         set
         {
-            if (Set(ref _isDark, value))
+            // No-op when already in sync (the ThemeChanged event routes here too).
+            if (PreferencesService.GetTheme() == (value ? "dark" : "light"))
             {
-                PreferencesService.SetTheme(value ? "dark" : "light");
-                ApplyTheme?.Invoke(value);
+                return;
             }
+
+            PreferencesService.SetTheme(value ? "dark" : "light");
         }
+    }
+
+    private void OnThemeChanged(string? theme)
+    {
+        // Refresh the toggle from the single source (may re-enter IsDark's setter as
+        // a no-op — the value already matches).
+        OnPropertyChanged(nameof(IsDark));
     }
 
     /// <summary>Resolution choices offered in the settings (label + max video height).</summary>
@@ -508,21 +515,47 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
 
     public string AppCheckText => AppBusy ? "Kontrollerar..." : "Leta efter uppdateringar";
 
-    /// <summary>Reads the installed app version from the executable.</summary>
-    private async Task RefreshAppVersionAsync()
+    /// <summary>
+    /// Resolves the installed app version: the ENTRY assembly (the app exe, which
+    /// carries the release FileVersion), falling back to the executing assembly when
+    /// no entry assembly exists (unit-test hosts). The executing assembly is only
+    /// correct when the VM is compiled INTO the app itself (#101).
+    /// </summary>
+    internal static string? ResolveAppVersion()
+        => ResolveAppVersion(Assembly.GetEntryAssembly(), Assembly.GetExecutingAssembly());
+
+    /// <summary>Pure resolution logic, extracted for unit tests (#101).</summary>
+    internal static string? ResolveAppVersion(Assembly? entry, Assembly? executing)
     {
+        var assembly = entry ?? executing;
+        if (assembly is null)
+        {
+            return null;
+        }
+
+        var location = assembly.Location;
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            return null;
+        }
+
         try
         {
-            var version = System.Diagnostics.FileVersionInfo.GetVersionInfo(
-                System.Reflection.Assembly.GetExecutingAssembly().Location).FileVersion;
-            if (!string.IsNullOrWhiteSpace(version))
-            {
-                AppVersion = version.TrimEnd(',');
-            }
+            return FileVersionInfo.GetVersionInfo(location).FileVersion?.TrimEnd(',');
         }
         catch
         {
-            // Version display is best effort.
+            return null;
+        }
+    }
+
+    /// <summary>Reads the installed app version from the entry assembly (#101).</summary>
+    private async Task RefreshAppVersionAsync()
+    {
+        var version = await Task.Run(() => ResolveAppVersion()).ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(version))
+        {
+            OnUi(() => AppVersion = version);
         }
     }
 

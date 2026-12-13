@@ -312,19 +312,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public bool CanDownload => !IsBusy && !InstallYtDlpBusy && !InstallFfmpegBusy && !string.IsNullOrWhiteSpace(Link) && ToolsReady;
 
+    /// <summary>
+    /// Dark/light theme state, single-sourced from <see cref="PreferencesService"/>
+    /// (#102): refreshed on every <see cref="PreferencesService.ThemeChanged"/> event,
+    /// so this VM never drifts from the settings toggle or the window theme.
+    /// </summary>
     public bool IsDark
     {
         get => _isDark;
         private set => Set(ref _isDark, value);
     }
 
+    private void OnThemeChanged(string? theme)
+        => IsDark = PreferencesService.GetTheme() != "light";
+
     public async Task InitializeAsync()
     {
         SavePath = PreferencesService.GetSavePath() ?? string.Empty;
         Format = PreferencesService.GetFormat();
-        var savedTheme = PreferencesService.GetTheme();
-        IsDark = savedTheme != "light";
-        VideoPiper.Simple.App.SetTheme(IsDark);
+        IsDark = PreferencesService.GetTheme() != "light";
+        PreferencesService.ThemeChanged += OnThemeChanged;
         await RefreshToolsAsync();
 
         // Automatically ensure tools (download if missing, auto-update yt-dlp) in the background
@@ -620,9 +627,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private Task ToggleThemeAsync()
     {
-        IsDark = !IsDark;
-        PreferencesService.SetTheme(IsDark ? "dark" : "light");
-        VideoPiper.Simple.App.SetTheme(IsDark);
+        // Persists + notifies (ThemeChanged: resyncs IsDark here, repaints the window
+        // via the app's apply hook) — the single source of theme state (#102).
+        PreferencesService.SetTheme(IsDark ? "light" : "dark");
         return Task.CompletedTask;
     }
 

@@ -312,7 +312,12 @@ public static class PreferencesService
     }
     private static string ThemeFile => Path.Combine(LocalFolderPath, "theme.json");
 
-    public static string? GetTheme()
+    // In-process mirror of theme.json: the settings page opens/closes many times per
+    // session and every IsDark surface reads through GetTheme(), so the file is parsed
+    // once and kept hot by SetTheme (#102: one source of truth for the theme state).
+    private static string? CachedTheme;
+
+    private static string? LoadThemeFromDisk()
     {
         try
         {
@@ -320,6 +325,7 @@ public static class PreferencesService
             {
                 return null;
             }
+
             var prefs = JsonSerializer.Deserialize<ThemePrefs>(File.ReadAllText(ThemeFile));
             return prefs?.Theme;
         }
@@ -329,6 +335,15 @@ public static class PreferencesService
         }
     }
 
+    /// <summary>
+    /// The current theme name ("dark"/"light"), or null when never set (fresh installs
+    /// start dark). Read through <see cref="GetTheme"/>, which is backed by an
+    /// in-process cache — the single source of truth for every theme surface.
+    /// </summary>
+    public static string? GetTheme() => CachedTheme ??= LoadThemeFromDisk();
+
+    /// <summary>Persists the theme and notifies every subscriber (all theme surfaces
+    /// stay in sync in-process, AGENTS.md §5.5: state transitions in one place).</summary>
     public static void SetTheme(string? theme)
     {
         try
@@ -339,7 +354,19 @@ public static class PreferencesService
         {
             // Best effort: preferences are non-critical.
         }
+
+        CachedTheme = theme;
+        ThemeChanged?.Invoke(theme);
     }
+
+    /// <summary>Test seam: clears the in-process theme cache so the next
+    /// <see cref="GetTheme"/> re-reads theme.json from disk. Never called by the app
+    /// (unit tests reset the state between cases).</summary>
+    public static void ResetThemeCacheForTests() => CachedTheme = null;
+
+    /// <summary>Raised on every in-process <see cref="SetTheme"/> so the app's theme
+    /// surfaces (title-strip glyph, settings toggle) can resync without a restart.</summary>
+    public static event Action<string?>? ThemeChanged;
 
     private sealed record ThemePrefs(string? Theme);
 }
