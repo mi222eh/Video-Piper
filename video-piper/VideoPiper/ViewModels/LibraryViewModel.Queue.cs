@@ -246,6 +246,9 @@ public sealed partial class LibraryViewModel
                 _stopDownloadCommand.RefreshCanExecute();
                 _clearQueueCommand.RefreshCanExecute();
                 _retryFailedCommand.RefreshCanExecute();
+                _browseCommand.RefreshCanExecute();
+                _resyncCommand.RefreshCanExecute();
+                _pasteCommand.RefreshCanExecute();
                 RefreshSearchResultCommands();
             }
         }
@@ -262,6 +265,9 @@ public sealed partial class LibraryViewModel
                 OnPropertyChanged(nameof(IsQueueActive));
                 _downloadCommand.RefreshCanExecute();
                 _retryFailedCommand.RefreshCanExecute();
+                _browseCommand.RefreshCanExecute();
+                _resyncCommand.RefreshCanExecute();
+                _pasteCommand.RefreshCanExecute();
                 RefreshSearchResultCommands();
             }
         }
