@@ -105,73 +105,96 @@ public sealed class DownloadService : IDownloadService
         var ffmpegLocation = tools.Ffmpeg.Path is not null && File.Exists(tools.Ffmpeg.Path)
             ? $"--ffmpeg-location \"{Path.GetDirectoryName(tools.Ffmpeg.Path)}\" "
             : string.Empty;
-
+        // Once a retry has been scheduled, the error lines of the FAILED attempt are
+        // transient noise — the user sees the "Försöker igen" line instead.
+        var isRetryAttempt = false;
         try
         {
-            var args = kind == MediaKind.Audio
-                ? $"{ffmpegLocation}-x --audio-format mp3 --newline --progress \"{targetUrl}\""
-                : $"{ffmpegLocation}-f \"{BuildVideoFormat(PreferencesService.GetMaxHeight(), PreferencesService.GetMinFps())}\" --merge-output-format mp4 --newline --progress \"{targetUrl}\"";
-
-            var psi = new ProcessStartInfo(ytDlpPath, args)
-            {
-                // No -P is passed, so the child downloads into its CWD. Route it through
-                // SafeWorkingDirectory: the CWD must be traversable (an untrusted reparse
-                // point would make yt-dlp crash with WinError 448), falling back to a
-                // verified temp directory when the save folder is not usable.
-                WorkingDirectory = SafeWorkingDirectory.Resolve(workingDir),
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-
-            using var process = Process.Start(psi);
-            if (process is null)
-            {
-                throw new InvalidOperationException("Kunde inte starta yt-dlp.");
-            }
-
-            using var reg = cancellationToken.Register(() =>
-            {
-                try
+            await YtDlpRetry.RunAsync(
+                async ct =>
                 {
-                    if (!process.HasExited)
+                    var args = kind == MediaKind.Audio
+                        ? $"{ffmpegLocation}-x --audio-format mp3 --newline --progress \"{targetUrl}\""
+                        : $"{ffmpegLocation}-f \"{BuildVideoFormat(PreferencesService.GetMaxHeight(), PreferencesService.GetMinFps())}\" --merge-output-format mp4 --newline --progress \"{targetUrl}\"";
+
+                    var psi = new ProcessStartInfo(ytDlpPath, args)
                     {
-                        process.Kill(entireProcessTree: true);
+                        // No -P is passed, so the child downloads into its CWD. Route it through
+                        // SafeWorkingDirectory: the CWD must be traversable (an untrusted reparse
+                        // point would make yt-dlp crash with WinError 448), falling back to a
+                        // verified temp directory when the save folder is not usable.
+                        WorkingDirectory = SafeWorkingDirectory.Resolve(workingDir),
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                    };
+
+                    using var process = Process.Start(psi);
+                    if (process is null)
+                    {
+                        throw new InvalidOperationException("Kunde inte starta yt-dlp.");
                     }
-                }
-                catch
+
+                    using var reg = ct.Register(() =>
+                    {
+                        try
+                        {
+                            if (!process.HasExited)
+                            {
+                                process.Kill(entireProcessTree: true);
+                            }
+                        }
+                        catch
+                        {
+                            // Process may have already exited.
+                        }
+                    });
+
+                    var errorLines = new List<string>();
+                    var destLines = new List<string>();
+                    var stdoutTask = ReadLinesAsync(process.StandardOutput, onProgress, kind, isError: false, null, destLines);
+                    var stderrTask = ReadLinesAsync(process.StandardError, line =>
+                    {
+                        if (isRetryAttempt)
+                        {
+                            return;
+                        }
+
+                        onProgress(line);
+                    }, kind, isError: true, errorLines, null);
+
+                    await process.WaitForExitAsync(ct);
+                    await Task.WhenAll(stdoutTask, stderrTask);
+
+                    if (process.ExitCode == 0)
+                    {
+                        onProgress(new DownloadProgress
+                        {
+                            Status = "finished",
+                            Percent = 100,
+                            Message = "Klar!",
+                            Destination = ResolveDestinationPath(ParseDestination(destLines), psi.WorkingDirectory),
+                        });
+                        return;
+                    }
+
+                    var lastErr = errorLines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l));
+                    var msg = !string.IsNullOrWhiteSpace(lastErr)
+                        ? lastErr.Trim()
+                        : $"yt-dlp avslutades med kod {process.ExitCode}";
+                    throw new InvalidOperationException(msg);
+                },
+                cancellationToken,
+                onRetry: attempt =>
                 {
-                    // Process may have already exited.
-                }
-            });
-
-            var errorLines = new List<string>();
-            var destLines = new List<string>();
-            var stdoutTask = ReadLinesAsync(process.StandardOutput, onProgress, kind, isError: false, null, destLines);
-            var stderrTask = ReadLinesAsync(process.StandardError, onProgress, kind, isError: true, errorLines, null);
-
-            await process.WaitForExitAsync(cancellationToken);
-            await Task.WhenAll(stdoutTask, stderrTask);
-
-            if (process.ExitCode == 0)
-            {
-                onProgress(new DownloadProgress
-                {
-                    Status = "finished",
-                    Percent = 100,
-                    Message = "Klar!",
-                    Destination = ResolveDestinationPath(ParseDestination(destLines), psi.WorkingDirectory),
+                    isRetryAttempt = true;
+                    onProgress(new DownloadProgress
+                    {
+                        Status = "retrying",
+                        Message = $"Försöker igen ({attempt}/{YtDlpRetry.MaxAttempts - 1})...",
+                    });
                 });
-            }
-            else
-            {
-                var lastErr = errorLines.LastOrDefault(l => !string.IsNullOrWhiteSpace(l));
-                var msg = !string.IsNullOrWhiteSpace(lastErr)
-                    ? lastErr.Trim()
-                    : $"yt-dlp avslutades med kod {process.ExitCode}";
-                throw new InvalidOperationException(msg);
-            }
         }
         catch (OperationCanceledException)
         {
