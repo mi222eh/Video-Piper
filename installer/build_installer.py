@@ -28,7 +28,7 @@ that step needs `uv` on PATH. The Velopack CLI (`Velopack.Cli` .NET tool) is
 installed on demand via `dotnet tool install --global Velopack.Cli`.
 
 Flags:
-    -v/--app-version    Version string (default: 3.4.0)
+    -v/--app-version    Version string (default: 3.4.2)
     -o/--output         Output directory (default: installer/output)
     --publish           Force a fresh `dotnet publish` even if the bundle is current
     --zip-only          Build the portable ZIP archive only
@@ -77,7 +77,7 @@ from velopack import (  # noqa: E402  (same-directory module)
     upload_github,
 )
 
-APP_VERSION = "3.4.1"
+APP_VERSION = "3.4.2"
 WINDOWS_TFM = "net10.0-windows10.0.26100"
 
 

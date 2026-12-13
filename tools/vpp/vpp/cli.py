@@ -337,7 +337,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst = sub.add_parser("installer", help="Build Windows Velopack installer or portable distribution package.")
     p_inst.add_argument("--app", choices=["simple", "advanced", "all"], default=None,
                         help="Which app(s) to package (default: all; forwarded to build_installer.py).")
-    p_inst.add_argument("-v", "--app-version", default="3.4.1", help="Version string for installer (default: 3.4.1).")
+    p_inst.add_argument("-v", "--app-version", default="3.4.2", help="Version string for installer (default: 3.4.2).")
     p_inst.add_argument("-o", "--output", help="Output directory for packages (default: installer/output/<app>/).")
     p_inst.add_argument("--publish", action="store_true", help="Force a fresh `vpp publish` before packaging.")
     p_inst.add_argument("--zip-only", action="store_true", help="Build portable ZIP archive only.")
