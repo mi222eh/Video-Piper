@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.4.4] - 2026-12-13
+
+Patch release with two stability fixes since 3.4.3.
+
+### Fixed
+- **Stale VMS state refreshed.** The Video Management System now refreshes stale
+  command/binding state after downloads and app-update checks, so the library and
+  settings views no longer show outdated information (#97, #98, #99).
+- **yt-dlp transient failures retried.** The yt-dlp runner retries transient failures
+  with bounded backoff instead of surfacing them as errors (#95).
+
+### Added
+- **Docs.** User guides for the simple and advanced apps, plus a workflows doc (#94).
+
 ## [3.2.0] - 2026-12-05
 
 Pre-release. Builds on 3.1.0 with a new installer, softer update notifications, and a
@@ -142,6 +156,7 @@ Legacy releases of the original (Vue/Electron) application:
 tag lineage was carried over from that era; the current release line starts at 3.0.0.
 
 [Unreleased]: https://github.com/mi222eh/Video-Piper/compare/v3.2.0...HEAD
+[3.4.4]: https://github.com/mi222eh/Video-Piper/releases/tag/v3.4.4
 [3.2.0]: https://github.com/mi222eh/Video-Piper/releases/tag/v3.2.0
 [3.1.0]: https://github.com/mi222eh/Video-Piper/releases/tag/v3.1.0
 [3.0.0]: https://github.com/mi222eh/Video-Piper/releases/tag/v3.0.0
