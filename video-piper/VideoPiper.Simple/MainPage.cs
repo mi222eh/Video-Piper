@@ -114,11 +114,52 @@ public sealed partial class MainPage : Page
 
     /// <summary>
     /// The simple download view: a compact gear button (top right, opens settings) over
-    /// the centered download card stack (missing-tools / error / link / save path /
-    /// format / progress / download button).
+    /// the centered fixed-slot download column (missing tools / link / save path +
+    /// Öppna mapp / format / status+progress / action row).
     /// </summary>
     private Grid BuildDownloadView()
     {
+        // Fixed-slot skeleton: every slot (link 68 / path 116 / format 56 / status 48 /
+        // action 48 + 12 spacing) has the SAME HEIGHT in idle, downloading, success and
+        // error — only the content inside a slot swaps, so nothing ever jumps. Widths
+        // are fluid: the column is HorizontalAlignment.Stretch inside the ScrollViewer
+        // (HorizontalScrollMode.Disabled arranges content at the viewport width), so
+        // inputs stretch/shrink with the window. An explicit Width sync was tried and
+        // removed: once the missing-tools card collapses, the ScrollViewer's measure
+        // pass no longer converges on a viewport-sized width and the column falls back
+        // to the widest child's desired width — Stretch has no such feedback loop.
+        // The missing-tools card (Auto row) is the one startup-only exception.
+        var content = new Grid()
+            .HorizontalAlignment(HorizontalAlignment.Stretch)
+            .VerticalAlignment(VerticalAlignment.Top)
+            .Padding(new Thickness(0, 24, 0, 24))
+            .RowSpacing(12)
+            .RowDefinitions(
+                new RowDefinition { Height = GridLength.Auto }, // Missing Tools Card (startup only)
+                new RowDefinition { Height = new GridLength(68) }, // S1 Link field
+                new RowDefinition { Height = new GridLength(116) }, // S2 Save path field
+                new RowDefinition { Height = new GridLength(56) }, // S3 Format toggle (MP3/MP4)
+                new RowDefinition { Height = new GridLength(48) }, // S4 Status/progress slot
+                new RowDefinition { Height = new GridLength(48) }  // S5 Action row
+            )
+            .Children(
+                BuildMissingToolsCard(_vm).Grid(row: 0),
+                BuildLinkField(_vm).Grid(row: 1),
+                BuildSavePathField(_vm).Grid(row: 2),
+                BuildSimpleFormatToggle(_vm).Grid(row: 3),
+                BuildStatusSlot(_vm).Grid(row: 4),
+                BuildActionRow(_vm).Grid(row: 5)
+            );
+
+        var scroll = new ScrollViewer()
+            .Grid(row: 1)
+            .VerticalScrollBarVisibility(ScrollBarVisibility.Auto)
+            .HorizontalScrollBarVisibility(ScrollBarVisibility.Disabled)
+            .HorizontalScrollMode(ScrollMode.Disabled)
+            .Content(content);
+        // No width sync for the download column: Stretch + ScrollMode.Disabled already
+        // fills the viewport (see the comment in BuildDownloadView).
+
         return new Grid()
             .DataContext(_vm)
             .Padding(new Thickness(24, 8, 24, 16))
@@ -128,34 +169,7 @@ public sealed partial class MainPage : Page
             )
             .Children(
                 BuildGearButton().Grid(row: 0),
-                new ScrollViewer()
-                    .Grid(row: 1)
-                    .Content(
-                        new Grid()
-                            .MaxWidth(520)
-                            .HorizontalAlignment(HorizontalAlignment.Center)
-                            .VerticalAlignment(VerticalAlignment.Top)
-                            .Padding(new Thickness(0, 24, 0, 24))
-                            .RowSpacing(12)
-                            .RowDefinitions(
-                                new RowDefinition { Height = GridLength.Auto }, // Missing Tools Card
-                                new RowDefinition { Height = GridLength.Auto }, // Error Card
-                                new RowDefinition { Height = GridLength.Auto }, // Link Field
-                                new RowDefinition { Height = GridLength.Auto }, // Save Path Field
-                                new RowDefinition { Height = GridLength.Auto }, // Format Toggle (MP3/MP4)
-                                new RowDefinition { Height = GridLength.Auto }, // Progress Card
-                                new RowDefinition { Height = GridLength.Auto }  // Download Action Button
-                            )
-                            .Children(
-                                BuildMissingToolsCard(_vm).Grid(row: 0),
-                                BuildErrorCard(_vm).Grid(row: 1),
-                                BuildLinkField(_vm).Grid(row: 2),
-                                BuildSavePathField(_vm).Grid(row: 3),
-                                BuildSimpleFormatToggle(_vm).Grid(row: 4),
-                                BuildProgressCard(_vm).Grid(row: 5),
-                                BuildDownloadButton(_vm).Grid(row: 6)
-                            )
-                    )
+                scroll
             );
     }
 
@@ -325,7 +339,7 @@ public sealed partial class MainPage : Page
 
         // ScrollViewer: horizontal scrolling is fully disabled (mode + bar), and the
         // content keeps an explicit Width = min(520, viewport) — see
-        // SyncSettingsContentWidth.
+        // SyncContentWidth.
         var settingsContent = new Grid()
             .Width(520)
             .HorizontalAlignment(HorizontalAlignment.Center)
@@ -341,7 +355,7 @@ public sealed partial class MainPage : Page
             .HorizontalScrollBarVisibility(ScrollBarVisibility.Disabled)
             .HorizontalScrollMode(ScrollMode.Disabled)
             .Content(settingsContent);
-        SyncSettingsContentWidth(scroll, settingsContent);
+        SyncContentWidth(scroll, settingsContent, 520); // settings column stays capped at 520
 
         return new Grid()
             .DataContext(_settingsVm)
@@ -361,21 +375,23 @@ public sealed partial class MainPage : Page
             );
     }
 
-    /// <summary>Keeps the settings scroll content at an explicit width = min(520,
-    /// the ScrollViewer's laid-out width), centered. Inside a ScrollViewer the
-    /// available width is unconstrained, so a MaxWidth+Stretch container can measure
-    /// children at an oversized extent (unwrapped text / ToggleSwitch template
-    /// MinWidth) and then center the overflow — the classic right-shift. An explicit
-    /// Width synced to the viewport can never exceed it, so no overflow-centering
-    /// offset is possible. The view is built lazily before the Grid is attached, so
-    /// the width is only known after first layout — sync from ActualWidth on
-    /// LayoutUpdated (ViewportWidth is unreliable in this Uno build) + SizeChanged.</summary>
-    private static void SyncSettingsContentWidth(ScrollViewer sv, FrameworkElement content)
+    /// <summary>Keeps scroll content at an explicit width = min(maxWidth, the
+    /// ScrollViewer's laid-out width), centered. Inside a ScrollViewer the available
+    /// width is unconstrained, so a MaxWidth+Stretch container can measure children at
+    /// an oversized extent (unwrapped text / ToggleSwitch template MinWidth) and then
+    /// center the overflow — the classic right-shift. An explicit Width synced to the
+    /// viewport can never exceed it, so no overflow-centering offset is possible.
+    /// <paramref name="maxWidth"/> caps the column (settings: 520; the download column
+    /// passes PositiveInfinity for a fluid width that tracks the window). The view is
+    /// built lazily before the Grid is attached, so the width is only known after first
+    /// layout — sync from ActualWidth on LayoutUpdated (ViewportWidth is unreliable in
+    /// this Uno build) + SizeChanged.</summary>
+    private static void SyncContentWidth(ScrollViewer sv, FrameworkElement content, double maxWidth)
     {
         void Sync()
         {
             var available = sv.ActualWidth > 0 ? sv.ActualWidth : sv.ViewportWidth;
-            var w = Math.Min(520, available);
+            var w = Math.Min(maxWidth, available);
             if (w > 0 && Math.Abs(content.Width - w) > 0.5)
             {
                 content.Width = w;
@@ -389,38 +405,6 @@ public sealed partial class MainPage : Page
     }
     // ─── Simple download card builders (moved from the advanced app's MainPage) ──
 
-    private static Border BuildErrorCard(MainViewModel vm)
-    {
-        // Assertive live region (#55): a download failure is a failure surface — announced
-        // immediately, not queued behind polite speech.
-        var errorText = new TextBlock()
-            .Text(x => x.Binding(() => vm.Error))
-            .FontSize(12)
-            .TextWrapping(TextWrapping.Wrap)
-            .VerticalAlignment(VerticalAlignment.Center);
-        AutomationProperties.SetLiveSetting(errorText, AutomationLiveSetting.Assertive);
-
-        return new Border()
-            .CornerRadius(new CornerRadius(10))
-            .Padding(new Thickness(14, 10, 14, 10))
-            .Background(ThemeResource.Get<Brush>("VpErrorBgBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpErrorBorderBrush"))
-            .BorderThickness(new Thickness(1))
-            .Visibility(x => x.Binding(() => vm.Error).Convert(err => string.IsNullOrEmpty(err) ? Visibility.Collapsed : Visibility.Visible))
-            .Child(
-                new StackPanel()
-                    .Orientation(Orientation.Horizontal)
-                    .Spacing(8)
-                    .Children(
-                        new FontIcon()
-                            .Glyph("\uE783")
-                            .FontSize(16)
-                            .Foreground(ThemeResource.Get<Brush>("VpErrorBrush"))
-                            .VerticalAlignment(VerticalAlignment.Center),
-                        errorText
-                    )
-            );
-    }
 
     private static Border BuildMissingToolsCard(MainViewModel vm)
     {
@@ -531,6 +515,7 @@ public sealed partial class MainPage : Page
     {
         return new StackPanel()
             .Spacing(8)
+            .VerticalAlignment(VerticalAlignment.Top)
             .Children(
                 new TextBlock()
                     .Text("YouTube Länk")
@@ -545,6 +530,7 @@ public sealed partial class MainPage : Page
                     .Children(
                         new TextBox()
                             .Grid(column: 0)
+                            .MinHeight(40)
                             .PlaceholderText("https://www.youtube.com/watch?v=...")
                             .Text(x => x.Binding(() => vm.Link).TwoWay().UpdateSourceTrigger(UpdateSourceTrigger.PropertyChanged))
                             .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
@@ -575,43 +561,71 @@ public sealed partial class MainPage : Page
     {
         return new StackPanel()
             .Spacing(8)
+            .VerticalAlignment(VerticalAlignment.Top)
             .Children(
                 new TextBlock()
                     .Text("Spara till mapp")
                     .FontSize(14)
                     .FontWeight(FontWeights.Medium),
+                new TextBox()
+                    .MinHeight(40)
+                    .PlaceholderText("Standard / Arbetskatalog (Musik)")
+                    .Text(x => x.Binding(() => vm.SavePathDisplay))
+                    .IsReadOnly(true)
+                    .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
+                    .FontSize(14)
+                    .Padding(new Thickness(12, 10, 12, 10))
+                    .CornerRadius(new CornerRadius(6)),
+                // Two equal half-width buttons below the input: "Byt" (pick folder,
+                // disabled while busy) and "Öppna" (always visible + enabled — opening
+                // the save folder is harmless even mid-download; SavePath/MyMusic
+                // fallback inside the VM).
                 new Grid()
                     .ColumnDefinitions(
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = GridLength.Auto }
+                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
                     )
                     .ColumnSpacing(8)
                     .Children(
-                        new TextBox()
-                            .Grid(column: 0)
-                            .PlaceholderText("Standard / Arbetskatalog (Musik)")
-                            .Text(x => x.Binding(() => vm.SavePathDisplay))
-                            .IsReadOnly(true)
-                            .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                            .FontSize(14)
-                            .Padding(new Thickness(12, 10, 12, 10))
-                            .CornerRadius(new CornerRadius(6)),
-                        new Button()
-                            .Grid(column: 1)
-                            .MinHeight(40) // target size: default tier (a11y #54)
-                            .Command(x => x.Binding(() => vm.BrowseCommand))
-                            .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                            .Padding(new Thickness(14, 10, 14, 10))
-                            .CornerRadius(new CornerRadius(6))
-                            .Content(
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .Children(
-                                        new FontIcon().Glyph("\uED25").FontSize(14),
-                                        new TextBlock().Text("Bläddra").FontSize(14).FontWeight(FontWeights.Medium)
-                                    )
-                            )
+                        SharedSettingsUi.WithTip(
+                            new Button()
+                                .Grid(column: 0)
+                                .MinHeight(40) // target size: default tier (a11y #54)
+                                .HorizontalAlignment(HorizontalAlignment.Stretch)
+                                .Command(x => x.Binding(() => vm.BrowseCommand))
+                                .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
+                                .Padding(new Thickness(14, 10, 14, 10))
+                                .CornerRadius(new CornerRadius(6))
+                                .Content(
+                                    new StackPanel()
+                                        .Orientation(Orientation.Horizontal)
+                                        .Spacing(8)
+                                        .HorizontalAlignment(HorizontalAlignment.Center)
+                                        .Children(
+                                            new FontIcon().Glyph("\uED25").FontSize(14),
+                                            new TextBlock().Text("Byt").FontSize(14).FontWeight(FontWeights.Medium)
+                                        )
+                                ),
+                            "Byt mapp"),
+                        SharedSettingsUi.WithTip(
+                            new Button()
+                                .Grid(column: 1)
+                                .MinHeight(40)
+                                .HorizontalAlignment(HorizontalAlignment.Stretch)
+                                .Command(x => x.Binding(() => vm.OpenFolderCommand))
+                                .Padding(new Thickness(14, 10, 14, 10))
+                                .CornerRadius(new CornerRadius(6))
+                                .Content(
+                                    new StackPanel()
+                                        .Orientation(Orientation.Horizontal)
+                                        .Spacing(8)
+                                        .HorizontalAlignment(HorizontalAlignment.Center)
+                                        .Children(
+                                            new FontIcon().Glyph("\uED25").FontSize(14),
+                                            new TextBlock().Text("Öppna").FontSize(14).FontWeight(FontWeights.Medium)
+                                        )
+                                ),
+                            "Öppna mapp")
                     )
             );
     }
@@ -621,12 +635,14 @@ public sealed partial class MainPage : Page
     {
         return new StackPanel()
             .Spacing(8)
+            .VerticalAlignment(VerticalAlignment.Top)
             .Children(
                 new TextBlock()
                     .Text("Format")
                     .FontSize(12)
                     .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
                 new ToggleSwitch()
+                    .Height(32)
                     .IsOn(x => x.Binding(() => vm.IsAudioSelected).TwoWay())
                     .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
                     .OffContent("MP4 (video)")
@@ -634,96 +650,105 @@ public sealed partial class MainPage : Page
             );
     }
 
-    private static Border BuildProgressCard(MainViewModel vm)
+    /// <summary>S4 status/progress slot (fixed 48 px, present in every state): one thin
+    /// determinate bar (indeterminate until the total is known) + ONE status line +
+    /// right-aligned Avbryt. Errors render here as red ellipsized text (assertive live
+    /// region); success as green "Nedladdning slutförd"; idle as the hint.</summary>
+    private static UIElement BuildStatusSlot(MainViewModel vm)
     {
-        var progressLabel = new TextBlock()
-            .Grid(column: 0)
-            .Text(x => x.Binding(() => vm.ProgressLabel))
-            .FontSize(14)
-            .FontWeight(FontWeights.SemiBold);
-
-        // Polite live region (#55): the visible label embeds the percent, which changes
+        // Polite live region (#55): the visible status embeds the percent, which changes
         // every tick — the live region binds to the phase-only text on a transparent
-        // element in the same Star column (no layout impact). Screen readers announce
-        // each phase once, never the percent.
+        // element in the same cell (no layout impact). Screen readers announce each
+        // phase once, never the percent.
         var progressPhaseLive = new TextBlock()
-            .Grid(column: 0)
+            .Grid(row: 1, column: 0)
             .Text(x => x.Binding(() => vm.ProgressPhase))
             .Opacity(0);
         AutomationProperties.SetLiveSetting(progressPhaseLive, AutomationLiveSetting.Polite);
 
-        return new Border()
-            .CornerRadius(new CornerRadius(12))
-            .Padding(new Thickness(16))
-            .Background(ThemeResource.Get<Brush>("VpSurfaceBrush"))
-            .BorderBrush(ThemeResource.Get<Brush>("VpSurfaceStrokeBrush"))
-            .BorderThickness(new Thickness(1))
-            .Visibility(x => x.Binding(() => vm.ShowProgress).Convert(show => show ? Visibility.Visible : Visibility.Collapsed))
-            .Child(
-                new StackPanel()
-                    .Spacing(8)
-                    .Children(
-                        new Grid()
-                            .ColumnDefinitions(
-                                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                                new ColumnDefinition { Width = GridLength.Auto }
-                            )
+        // Plain status line (idle/downloading): hidden on success (successText takes
+        // over) and on error (errorText takes over) — ShowPlainStatus keeps the three
+        // mutually exclusive.
+        var statusText = new TextBlock()
+            .Grid(row: 1, column: 0)
+            .FontSize(12)
+            .TextTrimming(TextTrimming.CharacterEllipsis)
+            .Text(x => x.Binding(() => vm.ProgressLabel))
+            .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
+            .Visibility(x => x.Binding(() => vm.ShowPlainStatus).Convert(show => show ? Visibility.Visible : Visibility.Collapsed));
+        // (The idle hint is the default ProgressLabel; it returns after a reset/error-clear.)
+
+        // Success variant: green "Nedladdning slutförd".
+        var successText = new TextBlock()
+            .Grid(row: 1, column: 0)
+            .FontSize(12)
+            .TextTrimming(TextTrimming.CharacterEllipsis)
+            .Text("Nedladdning slutförd")
+            .Foreground(ThemeResource.Get<Brush>("VpSuccessBrush"))
+            .Visibility(x => x.Binding(() => vm.IsFinishedNotBusy).Convert(f => f ? Visibility.Visible : Visibility.Collapsed));
+
+        // Error variant: red ellipsized text, assertive live region (#55).
+        var errorText = new TextBlock()
+            .Grid(row: 1, column: 0)
+            .FontSize(12)
+            .TextTrimming(TextTrimming.CharacterEllipsis)
+            .Text(x => x.Binding(() => vm.Error))
+            .Foreground(ThemeResource.Get<Brush>("VpErrorBrush"))
+            .Visibility(x => x.Binding(() => vm.Error).Convert(err => string.IsNullOrEmpty(err) ? Visibility.Collapsed : Visibility.Visible));
+        AutomationProperties.SetLiveSetting(errorText, AutomationLiveSetting.Assertive);
+
+        return new Grid()
+            .RowDefinitions(
+                new RowDefinition { Height = new GridLength(4) },  // progress bar
+                new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // status line
+            )
+            .RowSpacing(6)
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                new ColumnDefinition { Width = GridLength.Auto }
+            )
+            .ColumnSpacing(8)
+            .Children(
+                new ProgressBar()
+                    .Grid(row: 0, column: 0, columnSpan: 2)
+                    .Height(4)
+                    .CornerRadius(new CornerRadius(2))
+                    .Maximum(100)
+                    .Value(x => x.Binding(() => vm.ProgressPercent))
+                    .IsIndeterminate(x => x.Binding(() => vm.IsProgressIndeterminate))
+                    .Visibility(x => x.Binding(() => vm.ShowProgress).Convert(show => show ? Visibility.Visible : Visibility.Collapsed)),
+                progressPhaseLive,
+                statusText,
+                successText,
+                errorText,
+                new Button()
+                    .Grid(row: 1, column: 1)
+                    .MinHeight(32) // target size: compact tier (a11y #54)
+                    .Padding(new Thickness(10, 6, 10, 6))
+                    .CornerRadius(new CornerRadius(6))
+                    .Command(x => x.Binding(() => vm.StopDownloadCommand))
+                    .Visibility(x => x.Binding(() => vm.IsBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
+                    .Content(
+                        new StackPanel()
+                            .Orientation(Orientation.Horizontal)
+                            .Spacing(4)
                             .Children(
-                                progressLabel,
-                                progressPhaseLive,
-                                new TextBlock()
-                                    .Grid(column: 1)
-                                    .Text(x => x.Binding(() => vm.ProgressSpeed))
-                                    .FontSize(12)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                                    .Visibility(x => x.Binding(() => vm.ProgressSpeed).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible))
-                            ),
-                        new ProgressBar()
-                            .Height(6)
-                            .CornerRadius(new CornerRadius(3))
-                            .Maximum(100)
-                            .Value(x => x.Binding(() => vm.ProgressPercent))
-                            .IsIndeterminate(x => x.Binding(() => vm.IsProgressIndeterminate)),
-                        new Grid()
-                            .ColumnDefinitions(
-                                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                                new ColumnDefinition { Width = GridLength.Auto }
-                            )
-                            .Children(
-                                new TextBlock()
-                                    .Grid(column: 0)
-                                    .Text(x => x.Binding(() => vm.ProgressMessage))
-                                    .FontSize(12)
-                                    .TextTrimming(TextTrimming.CharacterEllipsis)
-                                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
-                                    .VerticalAlignment(VerticalAlignment.Center)
-                                    .Visibility(x => x.Binding(() => vm.ProgressMessage).Convert(m => string.IsNullOrEmpty(m) ? Visibility.Collapsed : Visibility.Visible)),
-                                new Button()
-                                    .Grid(column: 1)
-                                    .MinHeight(32) // target size: compact tier (a11y #54)
-                                    .Padding(new Thickness(10, 6, 10, 6))
-                                    .CornerRadius(new CornerRadius(6))
-                                    .Command(x => x.Binding(() => vm.StopDownloadCommand))
-                                    .Visibility(x => x.Binding(() => vm.IsBusy).Convert(b => b ? Visibility.Visible : Visibility.Collapsed))
-                                    .Content(
-                                        new StackPanel()
-                                            .Orientation(Orientation.Horizontal)
-                                            .Spacing(4)
-                                            .Children(
-                                                new FontIcon().Glyph("\uE711").FontSize(12),
-                                                new TextBlock().Text("Avbryt").FontSize(12)
-                                            )
-                                    )
+                                new FontIcon().Glyph("\uE711").FontSize(12),
+                                new TextBlock().Text("Avbryt").FontSize(12)
                             )
                     )
             );
     }
 
-    private static Grid BuildDownloadButton(MainViewModel vm)
+    /// <summary>S5 action row (fixed 48 px): the accent download button in idle/
+    /// downloading/error (retry), a single stretched "Öppna fil" accent button on
+    /// success. "Öppna mapp" lives permanently in the save-path row, so the success
+    /// state needs no second button — and nothing here collapses or expands.</summary>
+    private static UIElement BuildActionRow(MainViewModel vm)
     {
         return new Grid()
             .Children(
-                // Download button (visible when not finished)
+                // Download / retry button (visible when not finished)
                 new Button()
                     .Height(48)
                     .HorizontalAlignment(HorizontalAlignment.Stretch)
@@ -735,7 +760,7 @@ public sealed partial class MainPage : Page
                     .Content(
                         new Grid()
                             .Children(
-                                // Busy State
+                                // Busy state
                                 new StackPanel()
                                     .Orientation(Orientation.Horizontal)
                                     .Spacing(8)
@@ -755,7 +780,7 @@ public sealed partial class MainPage : Page
                                             .VerticalAlignment(VerticalAlignment.Center)
                                     ),
 
-                                // Normal Ready State
+                                // Normal ready state
                                 new StackPanel()
                                     .Orientation(Orientation.Horizontal)
                                     .Spacing(8)
@@ -775,71 +800,25 @@ public sealed partial class MainPage : Page
                             )
                     ),
 
-                // Finished State: success card with Open file / Open folder / Download another
-                new StackPanel()
-                    .Spacing(8)
+                // Finished state: single stretched accent "Öppna fil" (always present,
+                // disabled when no destination file is known — fixed height invariant).
+                new Button()
+                    .Height(48)
+                    .HorizontalAlignment(HorizontalAlignment.Stretch)
+                    .CornerRadius(new CornerRadius(8))
+                    .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
+                    .Command(x => x.Binding(() => vm.OpenFileCommand))
+                    .IsEnabled(x => x.Binding(() => vm.HasDestinationFile))
                     .Visibility(x => x.Binding(() => vm.IsFinishedNotBusy).Convert(f => f ? Visibility.Visible : Visibility.Collapsed))
-                    .Children(
-                        // Open file (when the finished path is known)
-                        new Button()
-                            .Height(40)
-                            .HorizontalAlignment(HorizontalAlignment.Stretch)
-                            .CornerRadius(new CornerRadius(8))
-                            .Command(x => x.Binding(() => vm.OpenFileCommand))
-                            .IsEnabled(x => x.Binding(() => vm.HasDestinationFile))
-                            .Visibility(x => x.Binding(() => vm.HasDestinationFile).Convert(h => h ? Visibility.Visible : Visibility.Collapsed))
-                            .Content(
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .Children(
-                                        new FontIcon().Glyph("\uE7F3").FontSize(14),
-                                        new TextBlock().Text("Öppna fil").FontSize(14).FontWeight(FontWeights.SemiBold)
-                                    )
-                            ),
-                        // Two-button row
-                        new Grid()
-                    .ColumnDefinitions(
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
-                        new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
-                    )
-                    .ColumnSpacing(8)
-                    .Children(
-                        new Button()
-                            .Grid(column: 0)
-                            .Height(48)
-                            .HorizontalAlignment(HorizontalAlignment.Stretch)
-                            .CornerRadius(new CornerRadius(8))
-                            .Command(x => x.Binding(() => vm.OpenFolderCommand))
-                            .Content(
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .Children(
-                                        new FontIcon().Glyph("\uED25").FontSize(16),
-                                        new TextBlock().Text("Öppna mapp").FontSize(14).FontWeight(FontWeights.SemiBold)
-                                    )
-                            ),
-                        new Button()
-                            .Grid(column: 1)
-                            .Height(48)
-                            .HorizontalAlignment(HorizontalAlignment.Stretch)
-                            .CornerRadius(new CornerRadius(8))
-                            .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
-                            .Command(x => x.Binding(() => vm.ResetCommand))
-                            .Content(
-                                new StackPanel()
-                                    .Orientation(Orientation.Horizontal)
-                                    .Spacing(8)
-                                    .HorizontalAlignment(HorizontalAlignment.Center)
-                                    .Children(
-                                        new FontIcon().Glyph("\uE73E").FontSize(16),
-                                        new TextBlock().Text("Ladda ner en till").FontSize(14).FontWeight(FontWeights.SemiBold)
-                                    )
+                    .Content(
+                        new StackPanel()
+                            .Orientation(Orientation.Horizontal)
+                            .Spacing(8)
+                            .HorizontalAlignment(HorizontalAlignment.Center)
+                            .Children(
+                                new FontIcon().Glyph("\uE7F3").FontSize(16),
+                                new TextBlock().Text("Öppna fil").FontSize(14).FontWeight(FontWeights.SemiBold)
                             )
-                    )
                     )
             );
     }

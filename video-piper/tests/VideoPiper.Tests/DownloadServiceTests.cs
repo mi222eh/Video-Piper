@@ -49,6 +49,71 @@ public class DownloadServiceTests
     }
 
     [TestMethod]
+    public void ParseDestination_ExtractAudioLine_ReturnsPath()
+    {
+        // -x audio extraction emits "[ExtractAudio] Destination: <path>" and never
+        // emits [destination] — without this form the success "Öppna fil" stays disabled.
+        var path = DownloadService.ParseDestination(new[]
+        {
+            "[ExtractAudio] Destination: /music/Queen - Bohemian Rhapsody.mp3",
+        });
+
+        Assert.AreEqual("/music/Queen - Bohemian Rhapsody.mp3", path);
+    }
+
+    [TestMethod]
+    public void ParseDestination_MergerLine_ReturnsQuotedPath()
+    {
+        // yt-dlp double-quotes the merged output path (it may contain brackets/spaces).
+        var path = DownloadService.ParseDestination(new[]
+        {
+            "[Merger] Merging formats into \"/music/Video [abc123].f137.mp4\"",
+        });
+
+        Assert.AreEqual("/music/Video [abc123].f137.mp4", path);
+    }
+
+    [TestMethod]
+    public void ParseDestination_ExtractAudioThenMerger_ReturnsLastPath()
+    {
+        // Last destination line wins across forms (conversion/merging restate the path).
+        var path = DownloadService.ParseDestination(new[]
+        {
+            "[ExtractAudio] Destination: /music/Track.mp3",
+            "[Merger] Merging formats into \"/music/Track [abc123].mp4\"",
+        });
+
+        Assert.AreEqual("/music/Track [abc123].mp4", path);
+    }
+
+    [TestMethod]
+    public void ResolveDestinationPath_Relative_JoinsAndNormalizes()
+    {
+        // yt-dlp reports relative paths (no -P is passed); they must resolve against the
+        // child working directory or HasDestinationFile's File.Exists checks the app CWD.
+        var resolved = DownloadService.ResolveDestinationPath(
+            @"Me at the zoo [jNQXAC9IVRw].mp3", @"C:\Music");
+
+        Assert.AreEqual(@"C:\Music\Me at the zoo [jNQXAC9IVRw].mp3", resolved);
+    }
+
+    [TestMethod]
+    public void ResolveDestinationPath_Absolute_Unchanged()
+    {
+        var resolved = DownloadService.ResolveDestinationPath(
+            @"D:\Music\Track.mp3", @"C:\Music");
+
+        Assert.AreEqual(@"D:\Music\Track.mp3", resolved);
+    }
+
+    [TestMethod]
+    public void ResolveDestinationPath_NullAndEmpty_PassThrough()
+    {
+        Assert.IsNull(DownloadService.ResolveDestinationPath(null, @"C:\Music"));
+        Assert.AreEqual(string.Empty, DownloadService.ResolveDestinationPath(string.Empty, @"C:\Music"));
+    }
+
+    [TestMethod]
     public void BuildVideoFormat_NoFpsMinimum_ReturnsHeightCappedFormat()
     {
         var format = DownloadService.BuildVideoFormat(1080, 0);
