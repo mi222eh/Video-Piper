@@ -252,6 +252,7 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     private bool _appBusy;
     private string? _appVersion;
     private bool _isDark;
+    private bool _appHasUpdate;
 
     private readonly IAppUpdateService _appUpdateService;
     private readonly IToolUpdateService _toolUpdateService;
@@ -464,15 +465,26 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
             if (Set(ref _appVersion, value))
             {
                 OnPropertyChanged(nameof(AppInstalledText));
-                OnPropertyChanged(nameof(AppUpdateText));
             }
         }
     }
 
     public string AppInstalledText => AppVersion is null ? "" : $"Installerad version: {AppVersion}";
 
-    /// <summary>True when the last check found a newer app version.</summary>
-    public bool AppHasUpdate { get; private set; }
+    /// <summary>True when the last check found a newer app version. Raises
+    /// PropertyChanged (the "Uppdatera nu" button's Visibility binds to it) and
+    /// re-evaluates the update command's gate.</summary>
+    public bool AppHasUpdate
+    {
+        get => _appHasUpdate;
+        private set
+        {
+            if (Set(ref _appHasUpdate, value))
+            {
+                UpdateAppCommand.RefreshCanExecute();
+            }
+        }
+    }
 
     public string? AppCheckStatus
     {
@@ -495,10 +507,6 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
     }
 
     public string AppCheckText => AppBusy ? "Kontrollerar..." : "Leta efter uppdateringar";
-
-    public string AppUpdateText => AppHasUpdate && _appUpdateService.LatestVersion is { } v
-        ? $"Ny version tillgänglig: {v}"
-        : "";
 
     /// <summary>Reads the installed app version from the executable.</summary>
     private async Task RefreshAppVersionAsync()
@@ -543,14 +551,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                     case AppUpdateCheckResult.UpdateAvailable:
                         AppHasUpdate = true;
                         AppCheckStatus = "Ny version tillgänglig – uppdatera när du vill.";
-                        OnPropertyChanged(nameof(AppUpdateText));
                         UpdateAppCommand.RefreshCanExecute();
                         break;
 
                     case AppUpdateCheckResult.UpToDate:
                         AppHasUpdate = false;
                         AppCheckStatus = "Senaste versionen är installerad.";
-                        OnPropertyChanged(nameof(AppUpdateText));
                         break;
 
                     case AppUpdateCheckResult.Error:
@@ -559,14 +565,12 @@ public sealed class SettingsViewModel : INotifyPropertyChanged
                         // problem is diagnosable; keep the startup check silent.
                         var detail = _appUpdateService.LastError;
                         AppCheckStatus = interactive ? (detail ?? "Uppdateringskontroll misslyckades.") : null;
-                        OnPropertyChanged(nameof(AppUpdateText));
                         break;
 
                     case AppUpdateCheckResult.NotAvailable:
                         // Non-Velopack install (dotnet run / portable): silently hide.
                         AppCheckStatus = null;
                         AppHasUpdate = false;
-                        OnPropertyChanged(nameof(AppUpdateText));
                         break;
                 }
             });

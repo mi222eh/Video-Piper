@@ -1246,6 +1246,7 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
         }
 
         var previous = index >= 0 ? Items[index] : null;
+        var previousStatus = previous?.Status;
 
         if (previous is null)
         {
@@ -1279,6 +1280,20 @@ public sealed partial class LibraryViewModel : IBurnTrackSource, INotifyProperty
             RefreshFilteredItems();
         }
         UpdateSelectedFileMissing();
+
+        // An in-place status change on the selected row (Queued → Complete when the
+        // download finishes) must re-evaluate the selected-item command gates — the
+        // SelectedItem setter's refresh block only runs on an actual selection change.
+        // Runs on the UI thread (every UpsertItem call site is wrapped in OnUi).
+        if (ReferenceEquals(_selectedItem, item) && previousStatus is not null
+            && previousStatus != item.Status)
+        {
+            _playSelectedCommand.RefreshCanExecute();
+            _streamSelectedCommand.RefreshCanExecute();
+            _openFolderSelectedCommand.RefreshCanExecute();
+            _deleteSelectedCommand.RefreshCanExecute();
+            _downloadSelectedCommand.RefreshCanExecute();
+        }
 
         SyncSelectedSearchResultInLibrary(item.Id);
     }
