@@ -161,7 +161,7 @@ public sealed class DownloadService : IDownloadService
                     Status = "finished",
                     Percent = 100,
                     Message = "Klar!",
-                    Destination = ParseDestination(destLines),
+                    Destination = ResolveDestinationPath(ParseDestination(destLines), psi.WorkingDirectory),
                 });
             }
             else
@@ -205,7 +205,7 @@ public sealed class DownloadService : IDownloadService
                 errorLines.Add(trimmed);
             }
 
-            if (!isError && destLines is not null && trimmed.StartsWith("[destination]", StringComparison.OrdinalIgnoreCase))
+            if (!isError && destLines is not null && IsDestinationLine(trimmed))
             {
                 destLines.Add(trimmed);
                 continue;
@@ -243,10 +243,27 @@ public sealed class DownloadService : IDownloadService
         }
     }
 
+    /// <summary>True when a yt-dlp line carries the finished-file path: the classic
+    /// "[destination] &lt;path&gt;" line, the audio-extraction line
+    /// "[ExtractAudio] Destination: &lt;path&gt;" (emitted by -x instead of
+    /// [destination]), or the merge line '[Merger] Merging formats into "&lt;path&gt;"'.</summary>
+    private static bool IsDestinationLine(string trimmedLine) =>
+        trimmedLine.StartsWith("[destination]", StringComparison.OrdinalIgnoreCase)
+        || trimmedLine.StartsWith("[ExtractAudio] Destination:", StringComparison.OrdinalIgnoreCase)
+        || trimmedLine.StartsWith("[Merger] Merging formats into", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// Extracts the finished file path from yt-dlp's "[destination] &lt;path&gt;" lines
-    /// (the last one wins, since merging/conversion can restate it). Lines without the
-    /// prefix are ignored.
+    /// Extracts the finished file path from yt-dlp's destination lines. Accepted forms
+    /// (the last one wins, since merging/conversion can restate the path):
+    /// <list type="bullet">
+    /// <item>"[destination] &lt;path&gt;" — the classic line.</item>
+    /// <item>"[ExtractAudio] Destination: &lt;path&gt;" — audio extraction (-x), which
+    /// never emits [destination].</item>
+    /// <item>'[Merger] Merging formats into "&lt;path&gt;"' — merged output; the path is
+    /// double-quoted by yt-dlp and may contain brackets/spaces, so the quotes are
+    /// stripped rather than whitespace-split.</item>
+    /// </list>
+    /// Lines without a known form are ignored.
     /// </summary>
     public static string? ParseDestination(IReadOnlyCollection<string> destLines)
     {
@@ -254,17 +271,48 @@ public sealed class DownloadService : IDownloadService
         foreach (var line in destLines)
         {
             var trimmed = line.Trim();
-            if (!trimmed.StartsWith("[destination]", StringComparison.OrdinalIgnoreCase))
+            string candidate;
+            if (trimmed.StartsWith("[destination]", StringComparison.OrdinalIgnoreCase))
+            {
+                candidate = trimmed["[destination]".Length..].Trim();
+            }
+            else if (trimmed.StartsWith("[ExtractAudio] Destination:", StringComparison.OrdinalIgnoreCase))
+            {
+                candidate = trimmed["[ExtractAudio] Destination:".Length..].Trim();
+            }
+            else if (trimmed.StartsWith("[Merger] Merging formats into", StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = trimmed["[Merger] Merging formats into".Length..].Trim();
+                candidate = rest.Length >= 2 && rest[0] == '"' && rest[^1] == '"'
+                    ? rest[1..^1]
+                    : rest;
+            }
+            else
             {
                 continue;
             }
 
-            var candidate = trimmed["[destination]".Length..].Trim();
             if (!string.IsNullOrWhiteSpace(candidate))
             {
                 path = candidate;
             }
         }
         return path;
+    }
+
+    /// <summary>
+    /// Resolves a parsed destination against the directory yt-dlp actually ran in
+    /// (<see cref="ProcessStartInfo.WorkingDirectory"/>). The simple app passes no -P, so
+    /// yt-dlp reports RELATIVE paths (e.g. "[ExtractAudio] Destination: Title [id].mp3");
+    /// a rooted path is returned unchanged and null/empty passes through.
+    /// </summary>
+    public static string? ResolveDestinationPath(string? candidate, string workingDir)
+    {
+        if (string.IsNullOrEmpty(candidate))
+        {
+            return candidate;
+        }
+
+        return Path.IsPathRooted(candidate) ? candidate : Path.GetFullPath(candidate, workingDir);
     }
 }

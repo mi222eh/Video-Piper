@@ -10,15 +10,16 @@ namespace VideoPiper.ViewModels;
 
 public sealed class MainViewModel : INotifyPropertyChanged
 {
+    /// <summary>Idle hint shown in the status slot before any download has run.</summary>
+    public const string IdleHint = "Klistra in en länk och tryck Ladda ner.";
+
     private string _link = string.Empty;
     private string _savePath = string.Empty;
     private bool _isBusy;
     private bool _showProgress;
-    private string _progressLabel = string.Empty;
+    private string _progressLabel = IdleHint;
     private string _progressPhase = string.Empty;
     private double _progressPercent;
-    private string? _progressSpeed;
-    private string? _progressMessage;
     private string? _error;
     private string? _ytDlpVersion;
     private bool _downloadFinished;
@@ -49,7 +50,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public ICommand StopDownloadCommand => _stopDownloadCommand;
     public ICommand OpenFolderCommand { get; }
     public ICommand OpenFileCommand { get; }
-    public ICommand ResetCommand { get; }
     public ICommand InstallYtDlpCommand => _installYtDlpCommand;
     public ICommand InstallFfmpegCommand => _installFfmpegCommand;
     public ICommand ToggleThemeCommand { get; }
@@ -65,7 +65,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _stopDownloadCommand = new RelayCommand(StopDownload, () => IsBusy);
         OpenFolderCommand = new RelayCommand(OpenFolder);
         OpenFileCommand = new RelayCommand(OpenFile);
-        ResetCommand = new RelayCommand(Reset);
         _installYtDlpCommand = new RelayCommand(() => InstallAsync("yt-dlp"), () => !IsBusy && !InstallYtDlpBusy && !InstallFfmpegBusy);
         _installFfmpegCommand = new RelayCommand(() => InstallAsync("ffmpeg"), () => !IsBusy && !InstallYtDlpBusy && !InstallFfmpegBusy);
         ToggleThemeCommand = new RelayCommand(ToggleThemeAsync);
@@ -78,6 +77,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             if (Set(ref _link, value))
             {
+                if (!IsBusy && !string.IsNullOrWhiteSpace(value) && (DownloadFinished || ShowProgress || Error != null))
+                {
+                    ResetForNewLink();
+                }
                 OnPropertyChanged(nameof(CanDownload));
                 _downloadCommand.RefreshCanExecute();
             }
@@ -137,6 +140,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 OnPropertyChanged(nameof(IsFinishedNotBusy));
                 OnPropertyChanged(nameof(IsNormalNotBusy));
                 OnPropertyChanged(nameof(IsProgressIndeterminate));
+                OnPropertyChanged(nameof(ShowPlainStatus));
                 _downloadCommand.RefreshCanExecute();
                 _stopDownloadCommand.RefreshCanExecute();
                 _installYtDlpCommand.RefreshCanExecute();
@@ -150,7 +154,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string? Error
     {
         get => _error;
-        private set => Set(ref _error, value);
+        private set
+        {
+            if (Set(ref _error, value))
+            {
+                OnPropertyChanged(nameof(ShowPlainStatus));
+            }
+        }
     }
 
     public bool ShowProgress
@@ -186,18 +196,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     public bool IsProgressIndeterminate => IsBusy && ProgressPercent <= 0;
-
-    public string? ProgressSpeed
-    {
-        get => _progressSpeed;
-        private set => Set(ref _progressSpeed, value);
-    }
-
-    public string? ProgressMessage
-    {
-        get => _progressMessage;
-        private set => Set(ref _progressMessage, value);
-    }
 
     /// <summary>Version string shown in the header pill (e.g. "yt-dlp v2026.07.04").</summary>
     public string? YtDlpVersion
@@ -282,6 +280,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 OnPropertyChanged(nameof(IsFinishedNotBusy));
                 OnPropertyChanged(nameof(IsNormalNotBusy));
+                OnPropertyChanged(nameof(ShowPlainStatus));
             }
         }
     }
@@ -289,6 +288,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsFinishedNotBusy => DownloadFinished && !IsBusy;
 
     public bool IsNormalNotBusy => !DownloadFinished && !IsBusy;
+
+    /// <summary>True when the plain status line (ProgressLabel) is the visible status
+    /// text — i.e. no error and not finished. The success line replaces it then, so
+    /// the two never display at once.</summary>
+    public bool ShowPlainStatus => string.IsNullOrEmpty(_error) && !IsFinishedNotBusy;
 
     /// <summary>Absolute path to the downloaded file, set when a download completes.</summary>
     public string? DestinationFile
@@ -408,7 +412,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             ProgressLabel = "Avbruten";
             ProgressPhase = "Avbruten";
-            ProgressMessage = "Nedladdningen avbröts av användaren.";
+            ShowProgress = true;
         });
     }
 
@@ -459,16 +463,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private void Reset()
+    /// <summary>Clears the finished/errored state so a new link starts fresh.</summary>
+    private void ResetForNewLink()
     {
         DownloadFinished = false;
         DestinationFile = null;
         ShowProgress = false;
         ProgressPercent = 0;
-        ProgressSpeed = null;
-        ProgressMessage = null;
+        ProgressLabel = IdleHint;
         Error = null;
     }
+
 
     private async Task DownloadAsync()
     {
@@ -480,7 +485,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (!ToolsReady)
         {
             Error = "yt-dlp eller ffmpeg saknas. Hämta verktygen först.";
-            ProgressMessage = "Ett fel uppstod: yt-dlp eller ffmpeg saknas. Hämta verktygen först.";
             ShowProgress = true;
             ProgressLabel = "Ett fel uppstod";
             ProgressPhase = "Ett fel uppstod";
@@ -491,10 +495,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DownloadFinished = false;
         ShowProgress = true;
         ProgressPercent = 0;
-        ProgressSpeed = null;
         ProgressLabel = "Initierar...";
         ProgressPhase = "Initierar...";
-        ProgressMessage = "Startar nedladdning...";
         Error = null;
         _downloadCts = new CancellationTokenSource();
 
@@ -509,7 +511,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 ProgressLabel = "Avbruten";
                 ProgressPhase = "Avbruten";
-                ProgressMessage = "Nedladdningen avbröts.";
                 ShowProgress = true;
                 DownloadFinished = false;
             });
@@ -522,7 +523,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 Error = message;
                 ProgressLabel = "Kunde inte ladda ner";
                 ProgressPhase = "Kunde inte ladda ner";
-                ProgressMessage = message;
                 ShowProgress = true;
                 DownloadFinished = false;
             });
@@ -549,7 +549,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
                         ? $"Laddar ner ({progress.Percent.Value:0}%)"
                         : "Laddar ner...";
                     ProgressPhase = "Laddar ner...";
-                    ProgressSpeed = string.IsNullOrEmpty(progress.Speed) ? null : $"{progress.Speed} · ETA {progress.Eta}";
                     break;
 
                 case "converting":
@@ -562,26 +561,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
                     ProgressLabel = "Nedladdning slutförd!";
                     ProgressPhase = "Nedladdning slutförd!";
                     ProgressPercent = 100;
-                    ProgressSpeed = null;
                     DownloadFinished = true;
                     DestinationFile = progress.Destination;
                     ShowProgress = true;
                     Link = string.Empty;
                     return;
-
-                case "error":
-                    ProgressLabel = "Kunde inte ladda ner";
-                    ProgressPhase = "Kunde inte ladda ner";
-                    DownloadFinished = false;
-                    break;
             }
 
-            if (progress.Percent is > 0)
-            {
-                ProgressPercent = progress.Percent.Value;
-            }
-
-            ProgressMessage = progress.Message;
             ShowProgress = true;
         });
     }
