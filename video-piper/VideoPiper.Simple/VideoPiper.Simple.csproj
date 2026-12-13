@@ -1,0 +1,66 @@
+<Project Sdk="Uno.Sdk">
+  <PropertyGroup>
+    <!--
+      Multi-targeting (mirrors VideoPiper/VideoPiper.csproj):
+      - net10.0-windows10.0.26100: WinAppSDK (WinUI 3) target, Windows-only.
+      - net10.0: Skia-rendered desktop target, builds and runs on Windows, Linux and macOS.
+    -->
+    <TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('Windows')) or '$(EnableWindowsTargeting)' == 'true'">net10.0-windows10.0.26100</TargetFrameworks>
+    <TargetFrameworks Condition="!$([MSBuild]::IsOSPlatform('Windows')) and '$(EnableWindowsTargeting)' != 'true'">$(TargetFrameworks);net10.0</TargetFrameworks>
+    <!-- Win32 version resource of the published exe (SmartScreen/AV heuristics read these) -->
+    <Company>Video Piper</Company>
+    <Product>Video Piper Enkel</Product>
+    <AssemblyTitle>Video Piper Enkel</AssemblyTitle>
+    <FileVersion>3.4.0.0</FileVersion>
+
+    <OutputType>Exe</OutputType>
+    <UnoSingleProject>true</UnoSingleProject>
+
+    <!-- Distinct identity from the advanced app (installer/build_installer.py + tools/smoke-launch.ps1). -->
+    <AssemblyName>VideoPiperSimple</AssemblyName>
+    <RootNamespace>VideoPiper.Simple</RootNamespace>
+
+    <!-- Display name -->
+    <ApplicationTitle>Video Piper Enkel</ApplicationTitle>
+    <!-- App Identifier -->
+    <ApplicationId>com.videopiper.simple</ApplicationId>
+    <!-- Versions -->
+    <ApplicationDisplayVersion>3.4.0</ApplicationDisplayVersion>
+    <ApplicationVersion>9</ApplicationVersion>
+    <!-- Package Publisher -->
+    <ApplicationPublisher>Video Piper</ApplicationPublisher>
+    <!-- Package Description -->
+    <Description>Ladda ner YouTube-videor som MP3 eller MP4.</Description>
+
+    <!-- Run unpackaged: launch the exe directly without MSIX deployment -->
+    <WindowsPackageType>None</WindowsPackageType>
+
+    <!-- App icon & splash sources (Resizetizer defaults assume .svg; ours are .png) -->
+    <UnoIconBackgroundFile>Assets/Icons/icon.png</UnoIconBackgroundFile>
+    <UnoIconForegroundFile>Assets/Icons/icon_foreground.png</UnoIconForegroundFile>
+    <UnoSplashScreenFile>Assets/Splash/splash_screen.png</UnoSplashScreenFile>
+
+    <!--
+      UnoFeatures are used to quickly add and manage features enabled for your app.
+      https://aka.platform.uno/singleproject-features
+    -->
+    <UnoFeatures>
+      CSharpMarkup;
+      SkiaRenderer;
+      Hosting;
+    </UnoFeatures>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Velopack: per-user installer + auto-update bootstrap (Windows target only;
+         the net10.0 Skia target does not need it and vpk only packages win-x64). -->
+    <PackageReference Include="Velopack" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'" />
+    <!-- Shared pure-logic library (Models/Services/Log), same as the advanced app. -->
+    <ProjectReference Include="..\VideoPiper.Core\VideoPiper.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Shared UI/service source folder (theme plumbing, settings cards, converters,
+       AppUpdateService, FolderPickerService) — same source set as the advanced app.
+       See VideoPiper.Shared/VideoPiper.Shared.targets. -->
+  <Import Project="..\VideoPiper.Shared\VideoPiper.Shared.targets" />
+</Project>

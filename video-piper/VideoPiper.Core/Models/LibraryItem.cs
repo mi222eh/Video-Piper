@@ -111,7 +111,6 @@ public sealed class LibraryItem : INotifyPropertyChanged
                 OnPropertyChanged(nameof(IsComplete));
                 OnPropertyChanged(nameof(IsFailed));
                 OnPropertyChanged(nameof(CanPlay));
-                OnPropertyChanged("ProgressVisibility");
                 OnPropertyChanged(nameof(IsIndeterminate));
             }
         }
@@ -389,9 +388,6 @@ public sealed class LibraryItem : INotifyPropertyChanged
     public bool IsFailed => Status == ItemStatus.Failed;
     public bool CanPlay => HasAnyFile;
     public bool IsIndeterminate => Status == ItemStatus.Downloading && (Percent == null || Percent <= 0);
-#if WINDOWS || HAS_UNO
-    public Microsoft.UI.Xaml.Visibility ProgressVisibility => Status == ItemStatus.Downloading ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
-#endif
     public string PercentFormatted => $"{(Percent ?? 0):0}%";
 
     /// <summary>Which formats this item currently has (or is downloading): "MP3", "MP4" or "MP3 · MP4".</summary>

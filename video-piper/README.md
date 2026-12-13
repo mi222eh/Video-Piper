@@ -1,13 +1,16 @@
 # Video Piper
 
-A lightweight cross-platform desktop application for downloading YouTube videos and audio as MP3 or MP4. Built with C#, .NET 10, and Uno Platform (WinUI 3). Targets Windows natively plus a Skia desktop build for Linux/macOS.
+Two cross-platform desktop applications sharing a common core for downloading YouTube videos and audio as MP3 or MP4, built with C#, .NET 10, and Uno Platform (WinUI 3). Targets Windows natively plus a Skia desktop build for Linux/macOS:
+
+- **Video Piper** (`VideoPiper/`, `VideoPiper.exe`) — full Library, YouTube Search, Player dock/pop-out, CD burn, and full settings.
+- **Video Piper Enkel** (`VideoPiper.Simple/`, `VideoPiperSimple.exe`) — compact one-off link downloader + settings.
 
 ## Features
 
 - **Direct YouTube download** — Spawns `yt-dlp` subprocesses with real-time progress streaming
 - **Streaming (Windows)** — A local HLS relay: `yt-dlp` resolves the selected streams, ffmpeg muxes them into a temp HLS playlist served over loopback, and the app plays it without saving a library file. Playback is offline-first — the local MP3/MP4 is used when it exists, and streaming is the fallback
 - **One row per video, both formats** — The index tracks an MP3 and an MP4 for the same video id. If only the audio is offline and you want the video, the player offers to stream or download the missing format; deleting the item removes both
-- **Unified search** — Typing matches your downloaded library instantly (offline, no network); Sök/Enter runs the YouTube search. Both appear in the same search view
+- **Separate searches** — «Sök i biblioteket...» in the collection header filters your downloaded library instantly (offline, no network); the YouTube box runs only on Sök/Enter and typing never switches view
 - **Media page** — Clicking a YouTube result opens a page with thumbnail, metadata, offline badges, **Spela** (offline-first), **Strömma** (force online), and per-format download buttons
 - **Offline-first playback** — Selecting an item loads its preferred local format without auto-play; a format switch (MP3/MP4) streams the missing format instead of requiring a download first
 - **Video thumbnails** — YouTube thumbnails in search results and library rows; downloaded items cache their thumbnail under the app data folder for offline display
@@ -37,39 +40,37 @@ A lightweight cross-platform desktop application for downloading YouTube videos 
 
 ## Architecture
 
-```
-VideoPiper/
-├── VideoPiper.csproj          # Uno Platform project with CSharpMarkup feature
-├── App.xaml / App.xaml.cs     # Application entry point, shared DataTemplates & theme init
-├── MainPage.cs                # Main UI (both tabs) built declaratively with Uno C# Markup
-├── GlobalUsings.cs            # Project-wide implicit usings
-├── Models/
-│   ├── DownloadProgress.cs    # Progress state model (simple mode)
-│   ├── MediaEntry.cs          # yt-dlp metadata for one downloadable item
-│   └── LibraryItem.cs         # Library entry + MediaKind / ItemStatus enums
-├── Converters/
-│   ├── BoolToVisibilityConverter.cs  # Value converters
-│   └── StatusToBrushConverter.cs     # Maps ItemStatus to Vp* state brushes for queue rows
-├── Services/
-│   ├── DownloadService.cs     # yt-dlp process runner (simple mode), MP3 or MP4 by MediaKind
-│   ├── LibraryDownloadService.cs # Pre-fetch + sequential download into the library
-│   ├── LibraryStore.cs        # Library root, .videopiper/library.json index, folder resolution
-│   ├── YtDlpJson.cs           # Shared parser for yt-dlp -J output (playlist vs single)
-│   ├── SearchService.cs       # YouTube search (Sök/Enter) + detail metadata
-│   ├── StreamService.cs       # HLS relay: yt-dlp URLs -> ffmpeg HLS -> loopback HTTP
-│   ├── ThumbnailCache.cs      # Downloads/caches YouTube thumbnails for offline rows
-│   ├── SystemService.cs       # Tool resolution (app-local Tools/ only) + once-per-day background update check
-│   ├── FolderPickerService.cs # Native Windows folder picker with HWND binding
-│   ├── PreferencesService.cs  # JSON-based preferences persistence
-│   └── ToolUpdateService.cs   # GitHub latest-release check, version compare, download/extract of yt-dlp & ffmpeg
-└── ViewModels/
-    ├── ShellViewModel.cs      # App bar: mode switcher, tool status, theme, settings toggle
-    ├── SettingsViewModel.cs   # Settings page: per-tool installed/latest version + check/update
-    ├── MainViewModel.cs       # MVVM view model for the simple (Nedladdning) tab
-    ├── LibraryViewModel.cs    # MVVM view model for the library (Bibliotek) tab + search
-    ├── LibraryViewModel.Queue.cs # partial: download queue + single worker + retry
-    ├── LibraryQueueEntry.cs   # One queue row: status, percent, per-item log lines
-    └── RelayCommand.cs        # ICommand implementations (RelayCommand / ParameterizedRelayCommand)
+```text
+video-piper/
+├── VideoPiper.sln
+├── VideoPiper.Core/               # Shared pure-logic library (net10.0)
+│   ├── Log.cs
+│   ├── Models/                    # DownloadProgress, MediaEntry, LibraryItem
+│   ├── Services/                  # DownloadService, LibraryDownloadService, LibraryStore,
+│   │                              # YtDlpJson, SearchService, StreamService, ThumbnailCache,
+│   │                              # SystemService, ToolUpdateService, PreferencesService,
+│   │                              # SafeWorkingDirectory, UiErrors, CdBurnHelpers, Contrast,
+│   │                              # AppUpdateContracts, CdBurnContracts
+│   └── ViewModels/                # RelayCommand, SettingsViewModel
+├── VideoPiper.Shared/             # Shared WinUI/C# Markup source kit (VideoPiper.Shared.targets)
+│   ├── VpColors.cs
+│   ├── Converters/                # BoolToVisibilityConverter
+│   ├── Services/                  # AppUpdateService, FolderPickerService
+│   └── Ui/                        # SharedSettingsUi, SharedThemeHelper (Vp* tokens + window size)
+├── VideoPiper.Simple/             # Simple app ("Video Piper Enkel" -> VideoPiperSimple.exe)
+│   ├── VideoPiper.Simple.csproj
+│   ├── App.xaml(.cs)              # DI host, channel win-simple update config, 600x640 default
+│   ├── MainPage.cs                # One-off download view + settings view
+│   └── ViewModels/MainViewModel.cs
+├── VideoPiper/                    # Advanced app ("Video Piper" -> VideoPiper.exe)
+│   ├── VideoPiper.csproj
+│   ├── App.xaml(.cs)              # DI host, row DataTemplates, channel win update config, 1060x740 default
+│   ├── MainPage.cs                # Library, search, player dock, CD burn, full settings
+│   ├── PlayerPopOutWindow.cs      # Windows-only pop-out player window
+│   ├── Converters/                # RowNameConverter, StatusToBrushConverter, StringToImageSourceConverter
+│   ├── Services/CdBurnService.cs
+│   └── ViewModels/                # LibraryViewModel(+Queue), LibraryQueueEntry, CdBurnViewModel, ShellViewModel
+└── tests/VideoPiper.Tests/        # MSTest project (ProjectReference -> VideoPiper.Core + app VM compiles)
 ```
 
 ### Key Design Decisions
@@ -79,7 +80,7 @@ VideoPiper/
 - **No API server**: Runs entirely as a native application. The only loopback server is the transient HLS relay used by Windows streaming (it serves the current temp playlist/segments and is stopped when playback ends).
 - **Process-based Downloads**: `yt-dlp` is spawned directly via `System.Diagnostics.Process` with stdout/stderr piped for real-time progress parsing.
 - **Persistent Library**: The library index lives at `<root>/.videopiper/library.json` (written atomically); media files are organized as `<root>/<Channel>/<Playlist>/`.
-- **JSON Preferences**: User settings (save path, app mode, library root, output format, video quality, delete mode, theme) are stored as JSON files in the app's local data folder (`ApplicationData.Current.LocalFolder`).
+- **Shared JSON Preferences & Tools**: Both apps share `%APPDATA%\VideoPiper\` (`preferences.json` with atomic + cross-process mutex writes and per-app window size keys, `theme.json`, and `Tools/` for yt-dlp/ffmpeg). Uninstalling one app preserves shared preferences, tools, and the other app's install.
 
 
 ## Building & Running
@@ -94,7 +95,7 @@ VideoPiper/
 
 ```bash
 cd video-piper
-dotnet build VideoPiper/VideoPiper.csproj            # auto-selects target per OS
+dotnet build VideoPiper.sln                          # auto-selects target per OS
 dotnet build -f net10.0-windows10.0.26100           # Windows (WinAppSDK) target — Windows host only
 dotnet build -f net10.0                             # Skia desktop target — any OS
 ```
@@ -103,23 +104,29 @@ dotnet build -f net10.0                             # Skia desktop target — an
 
 ```bash
 cd video-piper
-dotnet run --project VideoPiper/VideoPiper.csproj
+dotnet run --project VideoPiper/VideoPiper.csproj               # Video Piper (advanced)
+dotnet run --project VideoPiper.Simple/VideoPiper.Simple.csproj # Video Piper Enkel (simple)
+# or via vpp from anywhere:
+vpp run --app advanced|simple
 ```
 
-### Publish (standalone executable)
+### Publish (standalone executables)
 
 ```bash
 cd video-piper
 dotnet publish VideoPiper/VideoPiper.csproj -c Release -r win-x64 --self-contained true -o ./publish
+dotnet publish VideoPiper.Simple/VideoPiper.Simple.csproj -c Release -r win-x64 --self-contained true -o ./publish-simple
+# or via vpp:
+vpp publish --app all --self-contained
 ```
 
-### Package (installer + portable ZIP)
+### Package (installers + portable ZIPs)
 
-From the repository root, build the Windows Setup installer and portable ZIP
-(auto-publishes this bundle if stale):
+From the repository root, build one Velopack installer (channels `win` and `win-simple`) and portable ZIP per app (auto-publishes if stale):
 
 ```bash
-uv run --no-project installer/build_installer.py     # or: vpp installer
+uv run --no-project installer/build_installer.py --app simple|advanced|all  # or: vpp installer --app simple|advanced|all
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/smoke-launch.ps1 -App advanced|simple
 ```
 
 ## External Dependencies

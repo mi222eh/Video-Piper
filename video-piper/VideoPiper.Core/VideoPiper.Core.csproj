@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      Shared, platform-neutral logic library (docs/simple-and-advanced-modes.md §4).
+      Single net10.0 TFM: no WinUI/WinRT types here (the WinUI-coupled files stay in the
+      app project per §4.2). Referenced by the app and compiled by the test project.
+    -->
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>VideoPiper</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Used by the ambient Log facade (version via central package management). -->
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Mirrors the app's GlobalUsings.cs: services call MEL extension methods (LogWarning/...). -->
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+</Project>

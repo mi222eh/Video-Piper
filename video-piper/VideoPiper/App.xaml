@@ -108,7 +108,7 @@
                         <ProgressBar Height="4" Maximum="100" CornerRadius="2"
                                      Value="{Binding Percent, FallbackValue=0}"
                                      IsIndeterminate="{Binding IsIndeterminate, FallbackValue=False}"
-                                     Visibility="{Binding ProgressVisibility, FallbackValue=Collapsed}"/>
+                                     Visibility="{Binding IsDownloading, FallbackValue=False, Converter={StaticResource BoolToVisibility}}"/>
                     </StackPanel>
 
                     <!-- Badge -->

@@ -320,7 +320,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         Format = PreferencesService.GetFormat();
         var savedTheme = PreferencesService.GetTheme();
         IsDark = savedTheme != "light";
-        App.SetTheme(IsDark);
+        VideoPiper.Simple.App.SetTheme(IsDark);
         await RefreshToolsAsync();
 
         // Automatically ensure tools (download if missing, auto-update yt-dlp) in the background
@@ -636,7 +636,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         IsDark = !IsDark;
         PreferencesService.SetTheme(IsDark ? "dark" : "light");
-        App.SetTheme(IsDark);
+        VideoPiper.Simple.App.SetTheme(IsDark);
         return Task.CompletedTask;
     }
 
@@ -670,23 +670,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
         return builder.Uri.ToString();
     }
 
+    /// <summary>
+    /// Pluggable UI-thread marshal (same pattern as LibraryItem.PostToUi): wired to
+    /// App.PostToUiThread in App.OnLaunched. Null (tests / startup) runs inline.
+    /// </summary>
+    public static Action<Action>? PostToUi { get; set; }
+
     private static void OnUi(Action action)
     {
-        if (App.MainWindowInstance?.DispatcherQueue is { } queue)
+        if (PostToUi is { } poster)
         {
-            if (queue.HasThreadAccess)
-            {
-                action();
-            }
-            else
-            {
-                queue.TryEnqueue(() => action());
-            }
+            poster(action);
+            return;
         }
-        else
-        {
-            action();
-        }
+
+        action();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

@@ -6,44 +6,6 @@ using Velopack.Logging;
 
 namespace VideoPiper.Services;
 
-/// <summary>Outcome of an app update check.</summary>
-public enum AppUpdateCheckResult
-{
-    /// <summary>The update check is not available (the app is not Velopack-installed).</summary>
-    NotAvailable,
-
-    /// <summary>The app is up to date.</summary>
-    UpToDate,
-
-    /// <summary>A newer version is available.</summary>
-    UpdateAvailable,
-
-    /// <summary>The check failed (network or another error).</summary>
-    Error,
-}
-
-/// <summary>
-/// Contract for checking the app's own updates against the Velopack feed.
-/// View models depend on this interface so it can be faked in tests.
-/// </summary>
-public interface IAppUpdateService
-{
-    /// <summary>
-    /// Checks the Velopack update feed for a newer app version (read-only — nothing is
-    /// ever installed automatically). Returns a result describing the outcome; when
-    /// <see cref="AppUpdateCheckResult.UpdateAvailable"/> is returned,
-    /// <see cref="LatestVersion"/> is set.
-    /// </summary>
-    Task<AppUpdateCheckResult> CheckAsync();
-
-    /// <summary>
-    /// Starts the Velopack update (download + apply) and restarts the app when done.
-    /// Only ever called after the user explicitly chose to update. Never returns while
-    /// the app exits.
-    /// </summary>
-    Task ApplyUpdateAsync();
-}
-
 /// <summary>
 /// Velopack-based update check for the app itself. The app ships with a Velopack
 /// update source (GitHub Releases) — this service only *checks* the feed and reports
@@ -55,8 +17,10 @@ public interface IAppUpdateService
 /// </summary>
 public sealed class AppUpdateService : IAppUpdateService
 {
-    /// <summary>Velopack app id (must match the installer; see installer/velopack.py APP_ID).</summary>
-    public const string AppId = "VideoPiper";
+    /// <summary>Velopack app id (must match the installer; see installer/velopack.py APP_ID).
+    /// The simple app overrides this (and <see cref="FeedUrl"/>) at startup so each app
+    /// checks its own feed.</summary>
+    public static string AppId { get; set; } = "VideoPiper";
 
     /// <summary>
     /// Velopack update source: the GitHub Releases feed directory. The app is

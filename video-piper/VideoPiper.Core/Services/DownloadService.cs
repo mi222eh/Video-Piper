@@ -248,7 +248,7 @@ public sealed class DownloadService : IDownloadService
     /// (the last one wins, since merging/conversion can restate it). Lines without the
     /// prefix are ignored.
     /// </summary>
-    internal static string? ParseDestination(IReadOnlyCollection<string> destLines)
+    public static string? ParseDestination(IReadOnlyCollection<string> destLines)
     {
         string? path = null;
         foreach (var line in destLines)

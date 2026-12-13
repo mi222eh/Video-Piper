@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Launch smoke check for VideoPiper.exe.
+    Launch smoke check for VideoPiper.exe or VideoPiperSimple.exe.
 
 .DESCRIPTION
     Starts the app, waits $WaitSeconds, and fails if the process has exited -
@@ -28,15 +28,29 @@
     Runnable locally with no CI dependency (from the repo root):
         powershell -NoProfile -ExecutionPolicy Bypass -File tools/smoke-launch.ps1
 
-    Parameters (CI can override both):
-        -Exe           path to the built exe (default: the Release WinUI build)
+    Parameters (CI can override any):
+        -App           which app to check: advanced (default) or simple
+        -Exe           path to the built exe (default: the Release WinUI build for -App)
         -WaitSeconds   liveness window after the app appears (default 15; the
                        #35 crash hit within 2-5 s of launch)
 #>
 param(
-    [string]$Exe = (Join-Path $PSScriptRoot "..\video-piper\VideoPiper\bin\Release\net10.0-windows10.0.26100\VideoPiper.exe"),
+    [ValidateSet('advanced', 'simple')]
+    [string]$App = 'advanced',
+    [string]$Exe = '',
     [int]$WaitSeconds = 15
 )
+
+if ($App -eq 'simple') {
+    $csproj = 'VideoPiper.Simple/VideoPiper.Simple.csproj'
+    $defaultExe = Join-Path $PSScriptRoot "..\video-piper\VideoPiper.Simple\bin\Release\net10.0-windows10.0.26100\VideoPiperSimple.exe"
+} else {
+    $csproj = 'VideoPiper/VideoPiper.csproj'
+    $defaultExe = Join-Path $PSScriptRoot "..\video-piper\VideoPiper\bin\Release\net10.0-windows10.0.26100\VideoPiper.exe"
+}
+if (-not $Exe) {
+    $Exe = $defaultExe
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -61,9 +75,9 @@ else {
     # is missing, build the Release WinUI project first. Skipped when the exe
     # exists (CI already built it in an earlier step).
     Write-Host "Exe not found: $Exe"
-    Write-Host "Building Release (dotnet build VideoPiper/VideoPiper.csproj -c Release)..."
+    Write-Host "Building Release (dotnet build $csproj -c Release)..."
     Push-Location (Join-Path $PSScriptRoot '..\video-piper')
-    try { dotnet build VideoPiper/VideoPiper.csproj -c Release --nologo -v q }
+    try { dotnet build $csproj -c Release --nologo -v q }
     finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Build failed (dotnet build exit code $LASTEXITCODE)."

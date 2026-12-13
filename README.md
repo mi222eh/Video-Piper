@@ -1,6 +1,11 @@
 # Video Piper 🎵
 
-A lightweight cross-platform desktop application for downloading YouTube videos and audio as **MP3** or **MP4**. Built with **C#**, **.NET 10**, and **Uno Platform (WinUI 3)** using declarative **C# Markup**. Targets Windows natively (WinUI 3 / WinAppSDK) plus a Skia desktop build for Linux and macOS.
+Two cross-platform desktop applications sharing a common core for downloading YouTube videos and audio as **MP3** or **MP4**, built with **C#**, **.NET 10**, and **Uno Platform (WinUI 3)** using declarative **C# Markup** (native WinUI 3 on Windows; Skia desktop on Linux and macOS):
+
+- **Video Piper** (`VideoPiper.exe`) — full app with persistent library, YouTube search + media page, HLS streaming, player dock/pop-out, Red Book audio CD burn, and settings.
+- **Video Piper Enkel** (`VideoPiperSimple.exe`) — compact one-off downloader (paste a link, pick MP3/MP4, save) with its own settings page.
+
+Both apps share `VideoPiper.Core`, `VideoPiper.Shared`, and `%APPDATA%\VideoPiper\` (`preferences.json`, `Tools/`).
 
 <p align="center">
   <img src="Video%20Piper%20Icon.png" alt="Video Piper Logo" width="128" />
@@ -13,7 +18,7 @@ A lightweight cross-platform desktop application for downloading YouTube videos 
 - ⚡ **Direct YouTube download** — Spawns `yt-dlp` subprocesses with real-time progress streaming
 - 🎚️ **MP3 or MP4 output** — Pick audio (MP3) or video (MP4); the choice is remembered, and any library item can be re-downloaded as either format
 - 📚 **Library mode** — a persistent library organized as `Channel / Playlist`, with per-item progress, a download queue + retry-failed ("Misslyckades"), a missing-file prompt, and a **player pop-out** window with fullscreen
-- 🔎 **Unified search + media page** — Sök/Enter YouTube search with instant offline matches; a media page with offline badges, **Spela**/**Strömma**, and per-format download buttons
+- 🔎 **Separate searches + media page** — «Sök i biblioteket...» filters your downloaded library instantly; the YouTube box searches only on Sök/Enter, and clicking a result opens a media page with offline badges, **Spela**/**Strömma**, and per-format download buttons
 - 📺 **Streaming (Windows)** — offline-first HLS playback via `yt-dlp` + ffmpeg (loopback relay); plays MP3/MP4 straight from YouTube, no download required
 - 📚 **Dual-format library** — every library item tracks MP3 **and** MP4
 - 🎚️ **Quality settings** — max resolution (480–2160p) and min framerate (24/30/60) per download, default 1080p/60
@@ -40,46 +45,50 @@ A lightweight cross-platform desktop application for downloading YouTube videos 
 ```bash
 cd video-piper
 dotnet build VideoPiper.sln
-dotnet run --project VideoPiper/VideoPiper.csproj
+dotnet run --project VideoPiper/VideoPiper.csproj               # Video Piper (advanced)
+dotnet run --project VideoPiper.Simple/VideoPiper.Simple.csproj # Video Piper Enkel (simple)
 ```
 
-### Publish Standalone Executable
+### Publish Standalone Executables
 ```bash
 cd video-piper
 dotnet publish VideoPiper/VideoPiper.csproj -c Release -r win-x64 --self-contained true -o ./publish
+dotnet publish VideoPiper.Simple/VideoPiper.Simple.csproj -c Release -r win-x64 --self-contained true -o ./publish-simple
 ```
 
 ### Install & Package (Velopack)
 Package with the stdlib-only Python builder (run via `uv` — no environment setup):
 
 ```bash
-# Velopack installer + portable ZIP (publishes first if the bundle is stale)
+# Build both installers + portable ZIPs (publishes each app first if stale)
 uv run --no-project installer/build_installer.py
+# Or target a single app:
+uv run --no-project installer/build_installer.py --app advanced   # VideoPiper (channel: win)
+uv run --no-project installer/build_installer.py --app simple     # VideoPiperSimple (channel: win-simple)
 
-# Flags: --publish (force republish) · --zip-only · --velopack-only · --msi (legacy)
-#        --upload (publish to GitHub Releases; needs GITHUB_TOKEN) · -o <dir>
+# Flags: --app {simple,advanced,all} · --publish (force republish) · --zip-only · --velopack-only
+#        --msi (legacy) · --upload (publish to GitHub Releases; needs GITHUB_TOKEN) · -o <dir>
 ```
 
-Or via the `vpp` CLI (`tools/vpp`):
+Or via the `vpp` CLI (`tools/vpp`) and smoke-launch script:
 
 ```bash
-vpp installer
+vpp run --app simple|advanced
+vpp publish --app all
+vpp installer --app simple|advanced|all
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/smoke-launch.ps1 -App advanced|simple
 ```
 
-The Velopack build produces, in `installer/output/`:
+Installers are built **one per app** (Velopack channels `win` and `win-simple`) and share `%APPDATA%\VideoPiper\` (`preferences.json`, `Tools/`), so uninstalling one leaves the other's install, preferences, and tools intact. Each app writes to `installer/output/<app>/`:
 
-- `VideoPiper-<ver>-Setup.exe` — **the installer**. One click, per-user
-  (installs to `%LocalAppData%\VideoPiper`, no admin/UAC prompt), registers in
-  *Apps & Features*, and starts the app when done.
-- `VideoPiper-<ver>-full.nupkg` + `releases.win.json` — the update feed. The
-  app can check it for newer versions (see below).
-- `VideoPiper-Portable.zip` — Velopack's own portable bundle.
+- `VideoPiper-win-Setup.exe` / `VideoPiperSimple-win-simple-Setup.exe` — **the installers**. One click, per-user (installs to `%LocalAppData%\VideoPiper` / `%LocalAppData%\VideoPiperSimple`, no admin/UAC prompt), registers in *Apps & Features*, and starts the app when done.
+- `VideoPiper-<ver>-full.nupkg` + `releases.win.json` (and `VideoPiperSimple-<ver>-full.nupkg` + `releases.win-simple.json`) — the per-app update feeds.
+- `VideoPiper-win-Portable.zip` / `VideoPiperSimple-win-simple-Portable.zip` — Velopack portable bundles.
 
-The portable ZIP (`VideoPiper-<ver>-win-x64-portable.zip`) is a plain
-copy-and-run archive. Install it manually with:
+The standalone portable ZIPs (`VideoPiper-<ver>-win-x64-portable.zip` / `VideoPiperSimple-<ver>-win-x64-portable.zip`) are plain copy-and-run archives. Install manually from an extracted ZIP with:
 
 ```bash
-python installer/install.py            # from the extracted ZIP
+python installer/install.py            # auto-detects VideoPiper.exe or VideoPiperSimple.exe
 python installer/install.py --uninstall
 ```
 

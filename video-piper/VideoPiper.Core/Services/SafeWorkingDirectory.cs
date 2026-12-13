@@ -55,7 +55,7 @@ public static class SafeWorkingDirectory
     /// <item><description>The directory itself is enumerable by the current process.</description></item>
     /// </list>
     /// </summary>
-    internal static bool IsUsable(string? path)
+    public static bool IsUsable(string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -89,7 +89,7 @@ public static class SafeWorkingDirectory
     /// paths as untrusted for child-process CWD resolution (WinError 448) even when the
     /// parent process can enumerate them.
     /// </summary>
-    internal static bool HasReparseAncestor(string path)
+    public static bool HasReparseAncestor(string path)
     {
         try
         {

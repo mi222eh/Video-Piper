@@ -6,7 +6,7 @@ namespace VideoPiper.Services;
 /// <summary>
 /// Parses yt-dlp JSON output (-J) into domain entries. Shared by the download and search services.
 /// </summary>
-internal static class YtDlpJson
+public static class YtDlpJson
 {
     /// <summary>
     /// Parses a document as a playlist when it carries an entries array.

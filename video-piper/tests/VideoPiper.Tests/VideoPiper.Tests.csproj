@@ -9,40 +9,29 @@
 
   <ItemGroup>
     <PackageReference Include="MSTest" />
-    <!-- The ambient Log facade is compiled into this project too; version via central package management. -->
+    <!-- The ambient Log facade moved to VideoPiper.Core; version via central package management. -->
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="..\..\VideoPiper\Log.cs" Link="Log.cs" />
-    <Compile Include="..\..\VideoPiper\Models\*.cs" Link="Models\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\YtDlpJson.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\DownloadService.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\SearchService.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\StreamService.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\ThumbnailCache.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\LibraryStore.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\PreferencesService.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\SystemService.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\ToolUpdateService.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\SafeWorkingDirectory.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\UiErrors.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\CdBurnHelpers.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\CdBurnService.cs" Link="Services\%(Filename)%(Extension)" />
+    <!-- Shared pure-logic library (docs/simple-and-advanced-modes.md §9 phase 1). -->
+    <ProjectReference Include="..\..\VideoPiper.Core\VideoPiper.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- App-side files still compiled directly (not yet in Core): VMs with
+         App.MainWindowInstance coupling, plus the shared folder picker (its #if WINDOWS
+         branch compiles to a no-op stub on net10.0, so it links cleanly here). -->
     <Compile Include="..\..\VideoPiper\ViewModels\CdBurnViewModel.cs" Link="ViewModels\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\ViewModels\RelayCommand.cs" Link="ViewModels\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\Contrast.cs" Link="Services\%(Filename)%(Extension)" />
-    <!-- LibraryViewModel + its deps (player bug repro tests). -->
     <Compile Include="..\..\VideoPiper\ViewModels\LibraryViewModel.cs" Link="ViewModels\%(Filename)%(Extension)" />
     <Compile Include="..\..\VideoPiper\ViewModels\LibraryViewModel.Queue.cs" Link="ViewModels\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\LibraryDownloadService.cs" Link="Services\%(Filename)%(Extension)" />
-    <Compile Include="..\..\VideoPiper\Services\FolderPickerService.cs" Link="Services\%(Filename)%(Extension)" />
     <Compile Include="..\..\VideoPiper\ViewModels\LibraryQueueEntry.cs" Link="ViewModels\%(Filename)%(Extension)" />
+    <Compile Include="..\..\VideoPiper.Shared\Services\FolderPickerService.cs" Link="Services\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
-    <!-- The compiled-in service files call MEL extension methods (LogError/...); mirror the app's global using. -->
+    <!-- The app-side files compiled above call MEL extension methods (LogError/...); mirror the app's global using. -->
     <Using Include="Microsoft.Extensions.Logging" />
   </ItemGroup>
 

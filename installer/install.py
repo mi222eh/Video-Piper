@@ -14,14 +14,76 @@ import subprocess
 import sys
 from pathlib import Path
 
-APP_NAME = "Video Piper"
-APP_PUBLISHER = "Video Piper"
-APP_EXE = "VideoPiper.exe"
 APP_URL = "https://github.com/mi222eh/Video-Piper"
-UNINSTALL_REG_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\VideoPiper"
 # Fallback version only; the real version is read from the installed exe
 # (see detect_version) so Add/Remove Programs never shows a stale version.
-APP_VERSION_FALLBACK = "3.3.2"
+APP_VERSION_FALLBACK = "3.4.0"
+
+
+# --------------------------------------------------------------------------- #
+# App identity (detected from the exe present in the source/target dir)
+# --------------------------------------------------------------------------- #
+# Both apps ship the same install.py (build_installer.py copies it into each
+# portable ZIP). Instead of baking constants per ZIP, detect which known exe is
+# in the directory and derive the app name / install dir / shortcuts / registry
+# key from it. The Advanced app keeps today's identity exactly (VideoPiper.exe,
+# "Video Piper", Uninstall\VideoPiper); the Simple app gets its own so removing
+# one never touches the other's shortcuts, registry entry or running process.
+KNOWN_APPS = (
+    # (key, exe, display name, install dir name, Start-menu/desktop shortcut base, reg key suffix)
+    ("advanced", "VideoPiper.exe", "Video Piper", "Video Piper", "Video Piper", "VideoPiper"),
+    ("simple", "VideoPiperSimple.exe", "Video Piper Enkel", "Video Piper Simple", "Video Piper Simple", "VideoPiperSimple"),
+)
+DEFAULT_APP = KNOWN_APPS[0]
+
+# Module-level identity, resolved by _detect_app() or --app before any use.
+_app = DEFAULT_APP
+_app_forced = False
+
+
+def _detect_app(search_dirs=None, force: bool = False) -> tuple:
+    """Detect which known app's exe is present; fall back to the default (advanced)."""
+    global _app
+    if _app_forced and not force:
+        return _app
+    dirs = []
+    if search_dirs:
+        dirs.extend(search_dirs)
+    dirs.append(Path(__file__).resolve().parent)
+    for d in dirs:
+        if d is None:
+            continue
+        for entry in KNOWN_APPS:
+            if (d / entry[1]).is_file():
+                _app = entry
+                return _app
+    if not _app_forced:
+        _app = DEFAULT_APP
+    return _app
+
+
+def app_key() -> str:
+    return _app[0]
+
+
+def app_exe() -> str:
+    return _app[1]
+
+
+def app_name() -> str:
+    return _app[2]
+
+
+def install_dir_name() -> str:
+    return _app[3]
+
+
+def shortcut_base() -> str:
+    return _app[4]
+
+
+def uninstall_reg_key() -> str:
+    return rf"Software\Microsoft\Windows\CurrentVersion\Uninstall\{_app[5]}"
 
 
 def detect_version(install_dir: Path | None = None) -> str:
@@ -33,7 +95,7 @@ def detect_version(install_dir: Path | None = None) -> str:
     """
     if install_dir is None:
         install_dir = get_default_install_dir()
-    exe = install_dir / APP_EXE
+    exe = install_dir / app_exe()
     if exe.is_file():
         try:
             import win32api  # type: ignore
@@ -63,8 +125,8 @@ def detect_version(install_dir: Path | None = None) -> str:
 def get_default_install_dir() -> Path:
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
-        return Path(local_app_data) / "Programs" / APP_NAME
-    return Path.home() / "AppData" / "Local" / "Programs" / APP_NAME
+        return Path(local_app_data) / "Programs" / install_dir_name()
+    return Path.home() / "AppData" / "Local" / "Programs" / install_dir_name()
 
 
 def get_start_menu_shortcut_path() -> Path:
@@ -73,7 +135,7 @@ def get_start_menu_shortcut_path() -> Path:
         programs = Path(app_data) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
     else:
         programs = Path.home() / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-    return programs / f"{APP_NAME}.lnk"
+    return programs / f"{shortcut_base()}.lnk"
 
 
 def get_desktop_shortcut_path() -> Path:
@@ -82,22 +144,30 @@ def get_desktop_shortcut_path() -> Path:
         desktop = Path(userprofile) / "Desktop"
     else:
         desktop = Path.home() / "Desktop"
-    return desktop / f"{APP_NAME}.lnk"
+    return desktop / f"{shortcut_base()}.lnk"
 
 
 def find_source_dir() -> Path | None:
-    """Find the publish directory containing VideoPiper.exe."""
+    """Find the publish directory containing a known app exe."""
     cur = Path(__file__).resolve().parent
     candidates = [
-        cur / "publish",
-        cur.parent / "video-piper" / "publish",
-        cur / ".." / "video-piper" / "publish",
         cur,  # when extracted inside a portable zip
+        cur / "publish",
+        cur.parent / "video-piper" / "publish-advanced",
+        cur.parent / "video-piper" / "publish-simple",
+        cur.parent / "video-piper" / "publish",
     ]
-    for c in candidates:
-        candidate = c.resolve()
-        if (candidate / APP_EXE).is_file():
-            return candidate
+    resolved = [c.resolve() for c in candidates]
+    if _app_forced:
+        for candidate in resolved:
+            if (candidate / app_exe()).is_file():
+                return candidate
+        return None
+    for candidate in resolved:
+        for entry in KNOWN_APPS:
+            if (candidate / entry[1]).is_file():
+                _detect_app([candidate])
+                return candidate
     return None
 
 
@@ -133,10 +203,10 @@ def register_uninstall(install_dir: Path, uninstall_cmd: str, icon_path: Path | 
     try:
         import winreg
 
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY) as key:
-            winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, APP_NAME)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, uninstall_reg_key()) as key:
+            winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, app_name())
             winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, detect_version(install_dir))
-            winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, APP_PUBLISHER)
+            winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, app_name())
             winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(install_dir))
             winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, uninstall_cmd)
             winreg.SetValueEx(key, "QuietUninstallString", 0, winreg.REG_SZ, f"{uninstall_cmd} --silent")
@@ -147,7 +217,7 @@ def register_uninstall(install_dir: Path, uninstall_cmd: str, icon_path: Path | 
             if icon_path and icon_path.is_file():
                 winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, str(icon_path))
             else:
-                exe = install_dir / APP_EXE
+                exe = install_dir / app_exe()
                 if exe.is_file():
                     winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, str(exe))
 
@@ -167,7 +237,7 @@ def unregister_uninstall() -> None:
     """Remove from Windows Add/Remove Programs registry."""
     try:
         import winreg
-        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_KEY)
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, uninstall_reg_key())
     except FileNotFoundError:
         pass
     except Exception as ex:
@@ -175,23 +245,32 @@ def unregister_uninstall() -> None:
 
 
 def is_app_running() -> bool:
-    """Check if VideoPiper.exe is currently running."""
+    """Check if the app's exe is currently running."""
     try:
-        res = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {APP_EXE}"], capture_output=True, text=True)
-        return APP_EXE.lower() in res.stdout.lower()
+        exe = app_exe()
+        res = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}"], capture_output=True, text=True)
+        return exe.lower() in res.stdout.lower()
     except Exception:
         return False
 
 
 def kill_running_app() -> None:
-    """Close any running instances of VideoPiper.exe."""
+    """Close any running instances of the app's exe."""
     try:
-        subprocess.run(["taskkill", "/F", "/IM", APP_EXE], capture_output=True, check=False)
+        subprocess.run(["taskkill", "/F", "/IM", app_exe()], capture_output=True, check=False)
     except Exception:
         pass
 
 
-# --------------------------------------------------------------------------- #
+def _strip_zone_identifier(path: Path) -> bool:
+    """Remove the NTFS Zone.Identifier (Mark-of-the-Web) ADS if present."""
+    try:
+        os.remove(f"{path}:Zone.Identifier")
+        return True
+    except OSError:
+        return False
+
+
 # Installation Workflow
 # --------------------------------------------------------------------------- #
 def install(
@@ -202,9 +281,10 @@ def install(
     silent: bool = False,
 ) -> int:
     """Execute the installation."""
+    _detect_app([source_dir, target_dir])
     if not silent:
         print("=========================================")
-        print(f"  {APP_NAME} Installation v{detect_version(target_dir)}")
+        print(f"  {app_name()} Installation v{detect_version(target_dir)}")
         print("=========================================")
         print(f"Källa:         {source_dir}")
         print(f"Målmapp:       {target_dir}")
@@ -212,10 +292,11 @@ def install(
     # Check if running
     if is_app_running():
         if not silent:
-            print(f"\n{APP_NAME} körs just nu. Stänger programmet innan installation...")
+            print(f"\n{app_name()} körs just nu. Stänger programmet innan installation...")
         kill_running_app()
 
     target_dir.mkdir(parents=True, exist_ok=True)
+    _strip_zone_identifier(target_dir)
 
     # Copy all files from publish directory
     if not silent:
@@ -228,12 +309,14 @@ def install(
         rel_path = Path(root).relative_to(source_dir)
         dest_root = target_dir / rel_path
         dest_root.mkdir(parents=True, exist_ok=True)
+        _strip_zone_identifier(dest_root)
 
         for f in files:
             src_file = Path(root) / f
             dest_file = dest_root / f
             try:
                 shutil.copy2(src_file, dest_file)
+                _strip_zone_identifier(dest_file)
                 file_count += 1
                 total_bytes += src_file.stat().st_size
             except Exception as ex:
@@ -244,23 +327,25 @@ def install(
         print(f"[OK] {file_count} filer installerade ({size_mb:.1f} MB).")
 
     # Locate icon
-    target_exe = target_dir / APP_EXE
+    target_exe = target_dir / app_exe()
     icon_path = target_dir / "icon.ico"
     if not icon_path.is_file():
         repo_icon = Path(__file__).resolve().parent / "app.ico"
         if repo_icon.is_file():
             shutil.copy2(repo_icon, icon_path)
+            _strip_zone_identifier(icon_path)
 
     # Create uninstaller scripts inside target folder
     uninstall_py = target_dir / "uninstall.py"
     uninstall_cmd = target_dir / "uninstall.cmd"
     try:
         shutil.copy2(__file__, uninstall_py)
+        _strip_zone_identifier(uninstall_py)
         with open(uninstall_cmd, "w", encoding="utf-8") as f:
             f.write(f'@echo off\r\n"{sys.executable}" "%~dp0uninstall.py" --uninstall %*\r\n')
+        _strip_zone_identifier(uninstall_cmd)
     except Exception as ex:
         print(f"  Varning: Kunde inte skapa avinstallationsskript: {ex}", file=sys.stderr)
-
     # Create Shortcuts
     if not silent:
         print("\nSkapar genvägar...")
@@ -272,7 +357,7 @@ def install(
 
     if create_desktop:
         desktop = get_desktop_shortcut_path()
-        if create_shortcut(target_exe, desktop, icon_path, description="Video Piper"):
+        if create_shortcut(target_exe, desktop, icon_path, description=app_name()):
             if not silent:
                 print(f"[OK] Skrivbord:  {desktop}")
 
@@ -291,11 +376,11 @@ def install(
 
     if launch_after:
         if not silent:
-            print(f"Startar {APP_NAME}...")
+            print(f"Startar {app_name()}...")
         try:
             subprocess.Popen([str(target_exe)], cwd=str(target_dir))
         except Exception as ex:
-            print(f"Kunde inte starta {APP_NAME}: {ex}", file=sys.stderr)
+            print(f"Kunde inte starta {app_name()}: {ex}", file=sys.stderr)
 
     return 0
 
@@ -305,24 +390,25 @@ def install(
 # --------------------------------------------------------------------------- #
 def uninstall(target_dir: Path | None = None, silent: bool = False) -> int:
     """Execute clean uninstallation."""
+    _detect_app([target_dir] if target_dir else None)
     if target_dir is None:
         # Determine from current script location if installed, or default
         script_dir = Path(__file__).resolve().parent
-        if (script_dir / APP_EXE).is_file():
+        if (script_dir / app_exe()).is_file():
             target_dir = script_dir
         else:
             target_dir = get_default_install_dir()
 
     if not silent:
         print("=========================================")
-        print(f"  Avinstallera {APP_NAME}")
+        print(f"  Avinstallera {app_name()}")
         print("=========================================")
         print(f"Målmapp: {target_dir}")
 
     # Check if running
     if is_app_running():
         if not silent:
-            print(f"\n{APP_NAME} körs just nu. Stänger programmet...")
+            print(f"\n{app_name()} körs just nu. Stänger programmet...")
         kill_running_app()
 
     # 1. Remove shortcuts
@@ -377,7 +463,7 @@ def uninstall(target_dir: Path | None = None, silent: bool = False) -> int:
 
     if not silent:
         print("\n=========================================")
-        print(f"  {APP_NAME} har avinstallerats.")
+        print(f"  {app_name()} har avinstallerats.")
         print("  Dina nedladdade musikfiler i biblioteket har sparats.")
         print("=========================================\n")
 
@@ -390,7 +476,13 @@ def uninstall(target_dir: Path | None = None, silent: bool = False) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="install.py",
-        description=f"Installer and uninstaller for {APP_NAME} on Windows.",
+        description="Installer and uninstaller for Video Piper (Simple or Advanced) on Windows.",
+    )
+    parser.add_argument(
+        "--app",
+        choices=["simple", "advanced"],
+        default=None,
+        help="Force a specific app identity (default: auto-detect from the exe in the source dir).",
     )
     parser.add_argument(
         "--dir", "-d",
@@ -402,7 +494,7 @@ def main(argv: list[str] | None = None) -> int:
         "--source", "-s",
         type=Path,
         default=None,
-        help="Source directory containing VideoPiper.exe (auto-detected if omitted).",
+        help="Source directory containing the app exe (auto-detected if omitted).",
     )
     parser.add_argument(
         "--no-desktop",
@@ -412,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--launch", "-l",
         action="store_true",
-        help=f"Launch {APP_NAME} immediately after installation.",
+        help="Launch the app immediately after installation.",
     )
     parser.add_argument(
         "--silent",
@@ -422,13 +514,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--uninstall", "-u",
         action="store_true",
-        help=f"Uninstall {APP_NAME} from this computer.",
+        help="Uninstall the app from this computer.",
     )
 
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 
+    if args.app:
+        global _app, _app_forced
+        matched = next((e for e in KNOWN_APPS if e[0] == args.app), None)
+        if matched is None:
+            print(f"Fel: Okänt --app-värde: {args.app}", file=sys.stderr)
+            return 1
+        _app = matched
+        _app_forced = True
+
     if sys.platform != "win32":
-        print(f"Fel: {APP_NAME} installationsskript stöder endast Windows.", file=sys.stderr)
+        print(f"Fel: {app_name()} installationsskript stöder endast Windows.", file=sys.stderr)
         return 1
 
     if args.uninstall:
@@ -436,14 +537,20 @@ def main(argv: list[str] | None = None) -> int:
 
     # Installation mode
     source_dir = args.source or find_source_dir()
-    if not source_dir or not (source_dir / APP_EXE).is_file():
+    if source_dir:
+        _detect_app([source_dir])
+    if not source_dir or not (source_dir / app_exe()).is_file():
         # Attempt to publish if inside git repository
         repo_root = Path(__file__).resolve().parent.parent
         sln = repo_root / "video-piper" / "VideoPiper.sln"
         if sln.is_file():
             print("Bygger fristående version (dotnet publish)...")
-            publish_dir = repo_root / "video-piper" / "publish"
-            proj = repo_root / "video-piper" / "VideoPiper" / "VideoPiper.csproj"
+            publish_dir = repo_root / "video-piper" / f"publish-{app_key()}"
+            proj = (
+                repo_root / "video-piper" / "VideoPiper.Simple" / "VideoPiper.Simple.csproj"
+                if app_key() == "simple"
+                else repo_root / "video-piper" / "VideoPiper" / "VideoPiper.csproj"
+            )
             cmd = [
                 "dotnet", "publish", str(proj),
                 "-f", "net10.0-windows10.0.26100",
@@ -453,12 +560,12 @@ def main(argv: list[str] | None = None) -> int:
                 "-o", str(publish_dir),
             ]
             rc = subprocess.call(cmd)
-            if rc == 0 and (publish_dir / APP_EXE).is_file():
+            if rc == 0 and (publish_dir / app_exe()).is_file():
                 source_dir = publish_dir
 
-    if not source_dir or not (source_dir / APP_EXE).is_file():
+    if not source_dir or not (source_dir / app_exe()).is_file():
         print(
-            f"Fel: Hittade inte källfilerna ({APP_EXE}).\n"
+            f"Fel: Hittade inte källfilerna ({app_exe()}).\n"
             "Kör `vpp publish --self-contained` eller ange `--source <katalog>`.",
             file=sys.stderr,
         )
@@ -470,7 +577,7 @@ def main(argv: list[str] | None = None) -> int:
     # Interactive confirmation when not silent
     if not args.silent and sys.stdin.isatty():
         print("=========================================")
-        print(f"  {APP_NAME} Installationsprogram")
+        print(f"  {app_name()} Installationsprogram")
         print("=========================================")
         print(f"Installationsmapp: [{target_dir}]")
         custom_dir = input("Tryck Enter för att använda standardmappen, eller ange ny sökväg: ").strip()
@@ -481,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
         if resp in ("n", "nej", "no"):
             create_desktop = False
 
-        resp_launch = input(f"Starta {APP_NAME} efter installationen? [J/n]: ").strip().lower()
+        resp_launch = input(f"Starta {app_name()} efter installationen? [J/n]: ").strip().lower()
         if resp_launch not in ("n", "nej", "no"):
             args.launch = True
 

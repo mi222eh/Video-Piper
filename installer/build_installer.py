@@ -28,7 +28,7 @@ that step needs `uv` on PATH. The Velopack CLI (`Velopack.Cli` .NET tool) is
 installed on demand via `dotnet tool install --global Velopack.Cli`.
 
 Flags:
-    -v/--app-version    Version string (default: 3.3.2)
+    -v/--app-version    Version string (default: 3.4.0)
     -o/--output         Output directory (default: installer/output)
     --publish           Force a fresh `dotnet publish` even if the bundle is current
     --zip-only          Build the portable ZIP archive only
@@ -68,22 +68,58 @@ import subprocess
 import tempfile
 import sys
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from velopack import (  # noqa: E402  (same-directory module)
-    APP_ID as VELOPACK_APP_ID,
     DEFAULT_REPO_URL,
     build_velopack,
     upload_github,
 )
 
-APP_NAME = "Video Piper"
-APP_VERSION = "3.3.2"
-APP_EXE = "VideoPiper.exe"
+APP_VERSION = "3.4.0"
 WINDOWS_TFM = "net10.0-windows10.0.26100"
-ZIP_BASENAME = "VideoPiper"
 
-SOURCE_EXTS = {".cs", ".xaml", ".csproj", ".props"}
+
+@dataclass(frozen=True)
+class AppConfig:
+    """Per-app installer/packaging configuration (docs/simple-and-advanced-modes.md §8.1)."""
+
+    key: str
+    name: str           # product display name (shortcuts, Start menu, portable README)
+    exe: str            # main executable name (publish output + Velopack mainExe)
+    pack_id: str        # Velopack package id → artifact names + %LocalAppData%\<packId>
+    zip_basename: str   # portable ZIP base name
+    channel: str        # Velopack update channel (releases.<channel>.json feed)
+    csproj: str         # project file, relative to repo root
+    src_dirs: tuple     # source dirs scanned for the freshness check (repo-root relative)
+
+
+APPS = {
+    "advanced": AppConfig(
+        key="advanced",
+        name="Video Piper",
+        exe="VideoPiper.exe",
+        pack_id="VideoPiper",
+        zip_basename="VideoPiper",
+        channel="win",
+        csproj="video-piper/VideoPiper/VideoPiper.csproj",
+        src_dirs=("video-piper/VideoPiper", "video-piper/VideoPiper.Core", "video-piper/VideoPiper.Shared"),
+    ),
+    "simple": AppConfig(
+        key="simple",
+        name="Video Piper Enkel",
+        exe="VideoPiperSimple.exe",
+        pack_id="VideoPiperSimple",
+        zip_basename="VideoPiperSimple",
+        channel="win-simple",
+        csproj="video-piper/VideoPiper.Simple/VideoPiper.Simple.csproj",
+        src_dirs=("video-piper/VideoPiper.Simple", "video-piper/VideoPiper.Core", "video-piper/VideoPiper.Shared"),
+    ),
+}
+DEFAULT_CHANNEL = APPS["advanced"].channel
+
+SOURCE_EXTS = {".cs", ".xaml", ".csproj", ".props", ".targets"}
 
 DEFAULT_TIMESTAMP_URL = "http://timestamp.digicert.com"
 
@@ -164,9 +200,9 @@ def new_source_mtime(src_dir: Path) -> float:
     return newest
 
 
-def dotnet_publish(repo_root: Path, publish_dir: Path) -> None:
+def dotnet_publish(repo_root: Path, publish_dir: Path, app: AppConfig) -> None:
     dotnet = require_dotnet()
-    proj = repo_root / "video-piper" / "VideoPiper" / "VideoPiper.csproj"
+    proj = repo_root / app.csproj
     cmd = [
         dotnet, "publish", str(proj),
         "-f", WINDOWS_TFM,
@@ -179,16 +215,20 @@ def dotnet_publish(repo_root: Path, publish_dir: Path) -> None:
     subprocess.run(cmd, check=True)
 
 
-def ensure_published(repo_root: Path, publish_dir: Path, force: bool = False) -> None:
-    target_exe = publish_dir / APP_EXE
+def ensure_published(repo_root: Path, publish_dir: Path, app: AppConfig, force: bool = False) -> None:
+    target_exe = publish_dir / app.exe
     stale_reason = None
     if force:
         stale_reason = "--publish requested"
     elif not target_exe.is_file():
         stale_reason = "no published bundle"
     else:
-        src_dir = repo_root / "video-piper" / "VideoPiper"
-        if new_source_mtime(src_dir) > target_exe.stat().st_mtime:
+        newest = 0.0
+        for src in app.src_dirs:
+            src_dir = repo_root / src
+            if src_dir.is_dir():
+                newest = max(newest, new_source_mtime(src_dir))
+        if newest > target_exe.stat().st_mtime:
             stale_reason = "sources are newer than the published bundle"
 
     if stale_reason is None:
@@ -196,7 +236,7 @@ def ensure_published(repo_root: Path, publish_dir: Path, force: bool = False) ->
         return
 
     print(f"[..] Publishing standalone Release (dotnet publish) — {stale_reason}...")
-    dotnet_publish(repo_root, publish_dir)
+    dotnet_publish(repo_root, publish_dir, app)
 
     if not target_exe.is_file():
         raise SystemExit(f"Error: {target_exe} was not found after publish.")
@@ -282,16 +322,16 @@ def sign_files(signtool: str, config: dict, paths: list[Path], label: str) -> No
     subprocess.run(cmd, check=True)
 
 
-def build_portable_zip(publish_dir: Path, output_dir: Path, version: str) -> Path:
+def build_portable_zip(publish_dir: Path, output_dir: Path, version: str, app: AppConfig) -> Path:
     """Pack publish directory + install.py into a portable distribution ZIP."""
-    zip_path = output_dir / f"{ZIP_BASENAME}-{version}-win-x64-portable.zip"
+    zip_path = output_dir / f"{app.zip_basename}-{version}-win-x64-portable.zip"
 
     print(f"\nBuilding portable archive: {zip_path.name}...")
-    readme_content = f"""{APP_NAME} v{version} - Portable Edition
+    readme_content = f"""{app.name} v{version} - Portable Edition
 ==============================================
 
 Alternativ 1 - Kör direkt (Portabelt):
-  Dubbelklicka på '{APP_EXE}' för att starta Video Piper direkt.
+  Dubbelklicka på '{app.exe}' för att starta {app.name} direkt.
 
 Alternativ 2 - Installera på datorn:
   Öppna en terminal i denna mapp och kör:
@@ -322,23 +362,28 @@ Avinstallera:
 
 
 def build_velopack_release(repo_root: Path, publish_dir: Path, output_dir: Path, version: str,
-                           channel: str = "win", release_notes: Path | None = None) -> list[Path]:
+                           app: AppConfig, channel: str | None = None,
+                           release_notes: Path | None = None) -> list[Path]:
     """Package the published bundle with Velopack (per-user one-click installer).
 
     Returns the list of release artifacts produced in ``output_dir``.
     """
+    channel = channel or app.channel
     build_velopack(
         repo_root,
         publish_dir,
         output_dir,
         version,
+        pack_id=app.pack_id,
+        main_exe=app.exe,
+        pack_title=app.name,
         channel=channel,
         release_notes=release_notes,
     )
     artifacts = [
-        output_dir / f"{VELOPACK_APP_ID}-{channel}-Setup.exe",
-        output_dir / f"{VELOPACK_APP_ID}-{version}-full.nupkg",
-        output_dir / f"{VELOPACK_APP_ID}-{channel}-Portable.zip",
+        output_dir / f"{app.pack_id}-{channel}-Setup.exe",
+        output_dir / f"{app.pack_id}-{version}-full.nupkg",
+        output_dir / f"{app.pack_id}-{channel}-Portable.zip",
         output_dir / f"releases.{channel}.json",
         output_dir / f"assets.{channel}.json",
     ]
@@ -392,11 +437,14 @@ def build_msi(repo_root: Path, publish_dir: Path, output_dir: Path, version: str
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="build_installer.py",
-        description="Build Video Piper portable ZIP and Velopack installer.",
+        description="Build Video Piper (Simple + Advanced) portable ZIP and Velopack installers.",
     )
+    parser.add_argument("--app", choices=["simple", "advanced", "all"], default="all",
+                        help="Which app(s) to build (default: all).")
     parser.add_argument("-v", "--app-version", default=APP_VERSION,
                         help=f"Version string (default: {APP_VERSION}).")
-    parser.add_argument("-o", "--output", help="Output directory (default: installer/output).")
+    parser.add_argument("-o", "--output",
+                        help="Output directory (default: installer/output/<app>/ per app).")
     parser.add_argument("--publish", action="store_true", help="Force a fresh dotnet publish.")
     parser.add_argument("--zip-only", action="store_true", help="Build portable ZIP archive only.")
     parser.add_argument("--velopack-only", action="store_true",
@@ -406,8 +454,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--upload", action="store_true",
                         help="Also upload the Velopack release to GitHub Releases "
                              "(requires GITHUB_TOKEN / GH_TOKEN env var).")
-    parser.add_argument("--channel", default="win",
-                        help="Velopack update channel (default: win).")
+    parser.add_argument("--channel", default=None,
+                        help="Velopack update channel override (default: per-app "
+                             "advanced=win, simple=win-simple).")
     parser.add_argument("--repo-url", default=DEFAULT_REPO_URL,
                         help=f"GitHub repo URL for --upload (default: {DEFAULT_REPO_URL}).")
     parser.add_argument("--regenerate-icon", action="store_true",
@@ -424,20 +473,20 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("the Velopack installer can only be built on a Windows host.")
 
     repo_root = find_repo_root()
-    publish_dir = repo_root / "video-piper" / "publish"
-    output_dir = Path(args.output).resolve() if args.output else repo_root / "installer" / "output"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    base_output = Path(args.output).resolve() if args.output else repo_root / "installer" / "output"
+
+    app_keys = ["advanced", "simple"] if args.app == "all" else [args.app]
 
     print("=========================================")
-    print(f"  {APP_NAME} Installer & Package Builder")
-    print(f"  Version: {args.app_version}")
+    print(f"  Video Piper Installer & Package Builder")
+    print(f"  Version: {args.app_version}  App: {args.app}")
     print("=========================================")
 
-    ensure_published(repo_root, publish_dir, force=args.publish)
     if not args.zip_only:
         ensure_icon(repo_root, force=args.regenerate_icon)
 
     signing = resolve_signing(args)
+    signtool: str | None = None
     if signing:
         signtool = find_signtool()
         if not signtool:
@@ -453,33 +502,45 @@ def main(argv: list[str] | None = None) -> int:
 
     results: list[Path] = []
 
-    if signing:
-        sign_files(signtool, signing, [publish_dir / APP_EXE], "app exe (pre-package)")
+    for key in app_keys:
+        app = APPS[key]
+        publish_dir = repo_root / "video-piper" / f"publish-{key}"
+        output_dir = base_output / key
+        output_dir.mkdir(parents=True, exist_ok=True)
 
-    if not args.velopack_only:
-        results.append(build_portable_zip(publish_dir, output_dir, args.app_version))
+        print(f"\n--- Building {app.name} ({key}) ---")
 
-    if not args.zip_only:
-        release_notes = repo_root / "installer" / "release-notes.md"
-        velopack_artifacts = build_velopack_release(
-            repo_root, publish_dir, output_dir, args.app_version,
-            channel=args.channel,
-            release_notes=release_notes if release_notes.is_file() else None,
-        )
-        if signing:
-            sign_files(signtool, signing, [p for p in velopack_artifacts if p.suffix == ".exe"],
-                       "Velopack Setup exe (post-pack)")
-        results.extend(velopack_artifacts)
+        ensure_published(repo_root, publish_dir, app, force=args.publish)
 
-        if args.upload:
-            upload_github(output_dir, args.app_version, repo_url=args.repo_url,
-                          channel=args.channel)
+        if signing and signtool:
+            sign_files(signtool, signing, [publish_dir / app.exe], f"{key} app exe (pre-package)")
 
-    if args.msi:
-        msi = build_msi(repo_root, publish_dir, output_dir, args.app_version)
-        if signing:
-            sign_files(signtool, signing, [msi], "MSI (post-build)")
-        results.append(msi)
+        if not args.velopack_only:
+            results.append(build_portable_zip(publish_dir, output_dir, args.app_version, app))
+
+        if not args.zip_only:
+            release_notes = repo_root / "installer" / "release-notes.md"
+            velopack_artifacts = build_velopack_release(
+                repo_root, publish_dir, output_dir, args.app_version,
+                app,
+                channel=args.channel,
+                release_notes=release_notes if release_notes.is_file() else None,
+            )
+            if signing and signtool:
+                sign_files(signtool, signing,
+                           [p for p in velopack_artifacts if p.suffix == ".exe"],
+                           f"{key} Velopack Setup exe (post-pack)")
+            results.extend(velopack_artifacts)
+
+            if args.upload:
+                upload_github(output_dir, args.app_version, repo_url=args.repo_url,
+                              channel=args.channel or app.channel)
+
+        if args.msi:
+            msi = build_msi(repo_root, publish_dir, output_dir, args.app_version)
+            if signing and signtool:
+                sign_files(signtool, signing, [msi], f"{key} MSI (post-build)")
+            results.append(msi)
 
     print("\n=========================================")
     print("  Build Summary")
