@@ -12,14 +12,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Patch release with two stability fixes since 3.4.3.
 
 ### Fixed
-- **Stale VMS state refreshed.** The Video Management System now refreshes stale
-  command/binding state after downloads and app-update checks, so the library and
-  settings views no longer show outdated information (#97, #98, #99).
+- **Stale command/binding state refreshed.** Library and settings commands now refresh
+  their enabled/visible state after downloads finish and after app-update checks, so no
+  button stays stuck stale (#97, #98, #99).
 - **yt-dlp transient failures retried.** The yt-dlp runner retries transient failures
   with bounded backoff instead of surfacing them as errors (#95).
 
 ### Added
 - **Docs.** User guides for the simple and advanced apps, plus a workflows doc (#94).
+
+## [3.4.3] - 2026-12-13
+
+Patch release with a simple-app layout fix.
+
+### Changed
+- **Simple app: fixed-slot fluid layout.** The Enkel browse view uses a fixed-slot grid
+  that reflows fluidly; the "Öppna" (Open) action is always visible, and download
+  progress presentation was cleaned up (#93).
+
+### Notes
+- 3.4.0–3.4.2 shipped the two-app split (Video Piper advanced + Video Piper Enkel
+  simple), the Studio Black / Fluent 2 settings redesign, and the UX phase 1–3 pass
+  (persistent player bar, theater mode, browse tile grid) without dedicated
+  changelog entries; see the linked releases for details.
 
 ## [3.2.0] - 2026-12-05
 
@@ -157,6 +172,7 @@ tag lineage was carried over from that era; the current release line starts at 3
 
 [Unreleased]: https://github.com/mi222eh/Video-Piper/compare/v3.2.0...HEAD
 [3.4.4]: https://github.com/mi222eh/Video-Piper/releases/tag/v3.4.4
+[3.4.3]: https://github.com/mi222eh/Video-Piper/releases/tag/v3.4.3
 [3.2.0]: https://github.com/mi222eh/Video-Piper/releases/tag/v3.2.0
 [3.1.0]: https://github.com/mi222eh/Video-Piper/releases/tag/v3.1.0
 [3.0.0]: https://github.com/mi222eh/Video-Piper/releases/tag/v3.0.0
