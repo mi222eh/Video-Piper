@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:VideoPiper.Avalonia.Controls"
+        x:Class="VideoPiper.Avalonia.MainWindow"
+        Title="Video Piper - Avalonia + LibVLC"
+        Width="960" Height="680"
+        Background="#0B0D12">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <!-- Header -->
+    <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12" Margin="20,16,20,8">
+      <TextBlock Text="Video Piper" FontSize="22" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
+      <TextBlock Text="Avalonia + LibVLC" FontSize="12" Foreground="#888" VerticalAlignment="Center" />
+    </StackPanel>
+
+    <!-- Content area: player + test controls -->
+    <Grid Grid.Row="1" Margin="20,8,20,8" RowDefinitions="*,Auto">
+      <!-- Player dock -->
+      <controls:LibVlcPlayer x:Name="PlayerDock" Grid.Row="0" />
+
+      <!-- Test controls -->
+      <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+        <Button Content="Ladda video (URL)" Click="OnLoadUrlClick" />
+        <Button Content="Ladda video (fil)" Click="OnLoadFileClick" />
+        <Button Content="Stäng avspelare" Click="OnClosePlayerClick" />
+        <TextBox x:Name="UrlInput" Watermark="https://..." MinWidth="300" />
+      </StackPanel>
+    </Grid>
+
+    <!-- Status bar -->
+    <TextBlock Grid.Row="2" x:Name="StatusText" Margin="20,4,20,8" FontSize="11" Foreground="#888" />
+  </Grid>
+</Window>

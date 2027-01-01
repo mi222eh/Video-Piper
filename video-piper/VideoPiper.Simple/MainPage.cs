@@ -12,8 +12,8 @@ using VideoPiper.Shared;
 namespace VideoPiper.Simple;
 
 /// <summary>
-/// The simple app's single page: a compact one-off downloader (paste a link, pick MP3/MP4,
-/// download) plus its own settings view (gear button). NO nav rail, NO title strip, NO
+/// The simple app's single page: a compact one-off downloader (paste a link, choose ljud
+/// or video, download) plus its own settings view (gear button). NO nav rail, NO title strip, NO
 /// mode switch, NO library/search/player/burn code — those live in the advanced app
 /// (docs/simple-and-advanced-modes.md §2/§4). Shared Studio Black cards come from
 /// VideoPiper.Shared (SharedSettingsUi / SharedThemeHelper).
@@ -115,12 +115,12 @@ public sealed partial class MainPage : Page
     /// <summary>
     /// The simple download view: a compact gear button (top right, opens settings) over
     /// the centered fixed-slot download column (missing tools / link / save path +
-    /// Öppna mapp / format / status+progress / action row).
+    /// Öppna mapp / ljud-video / status+progress / action row).
     /// </summary>
     private Grid BuildDownloadView()
     {
-        // Fixed-slot skeleton: every slot (link 68 / path 116 / format 56 / status 48 /
-        // action 48 + 12 spacing) has the SAME HEIGHT in idle, downloading, success and
+        // Fixed-slot skeleton: every slot (link 60 / path 86 / ljud-video 50 / status 44 /
+        // action 44 + 10 spacing) has the SAME HEIGHT in idle, downloading, success and
         // error — only the content inside a slot swaps, so nothing ever jumps. Widths
         // are fluid: the column is HorizontalAlignment.Stretch inside the ScrollViewer
         // (HorizontalScrollMode.Disabled arranges content at the viewport width), so
@@ -132,15 +132,15 @@ public sealed partial class MainPage : Page
         var content = new Grid()
             .HorizontalAlignment(HorizontalAlignment.Stretch)
             .VerticalAlignment(VerticalAlignment.Top)
-            .Padding(new Thickness(0, 24, 0, 24))
-            .RowSpacing(12)
+            .Padding(new Thickness(0, 16, 0, 20))
+            .RowSpacing(10)
             .RowDefinitions(
                 new RowDefinition { Height = GridLength.Auto }, // Missing Tools Card (startup only)
-                new RowDefinition { Height = new GridLength(68) }, // S1 Link field
-                new RowDefinition { Height = new GridLength(116) }, // S2 Save path field
-                new RowDefinition { Height = new GridLength(56) }, // S3 Format toggle (MP3/MP4)
-                new RowDefinition { Height = new GridLength(48) }, // S4 Status/progress slot
-                new RowDefinition { Height = new GridLength(48) }  // S5 Action row
+                new RowDefinition { Height = new GridLength(60) }, // S1 Link field
+                new RowDefinition { Height = new GridLength(86) }, // S2 Save path field
+                new RowDefinition { Height = new GridLength(56) }, // S3 ljud/video choice (40px buttons + spacing)
+                new RowDefinition { Height = new GridLength(44) }, // S4 Status/progress slot
+                new RowDefinition { Height = new GridLength(44) }  // S5 Action row
             )
             .Children(
                 BuildMissingToolsCard(_vm).Grid(row: 0),
@@ -162,7 +162,7 @@ public sealed partial class MainPage : Page
 
         return new Grid()
             .DataContext(_vm)
-            .Padding(new Thickness(24, 8, 24, 16))
+            .Padding(new Thickness(20, 8, 20, 14))
             .RowDefinitions(
                 new RowDefinition { Height = GridLength.Auto }, // Gear row
                 new RowDefinition { Height = new GridLength(1, GridUnitType.Star) } // Content
@@ -193,7 +193,7 @@ public sealed partial class MainPage : Page
     // ─── Settings view ───────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The simple app's settings page (600×640 friendly): a clean header (icon back
+    /// The simple app's settings page (820×560 friendly): a clean header (icon back
     /// button + title), a pivot tab strip (Utseende & Video / Verktyg / Om) and one
     /// scrollable 520px card column — NO 2-column split, NO nav rail, NO header
     /// paragraph or accent button. NO library card / delete-mode toggle — one-off
@@ -311,7 +311,7 @@ public sealed partial class MainPage : Page
                                 .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
                                 .Visibility(x => x.Binding(() => _settingsVm.AppInstalledText).Convert(s => string.IsNullOrEmpty(s) ? Visibility.Collapsed : Visibility.Visible)),
                             new TextBlock()
-                                .Text("Hämtar YouTube-videor som MP3 eller MP4 via sina egna lokala binärfiler.")
+                                .Text("Hämtar YouTube-video som MP4 eller ljud som MP3 via sina egna lokala binärfiler.")
                                 .FontSize(12)
                                 .TextWrapping(TextWrapping.Wrap)
                                 .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush"))
@@ -514,7 +514,7 @@ public sealed partial class MainPage : Page
     private static StackPanel BuildLinkField(MainViewModel vm)
     {
         return new StackPanel()
-            .Spacing(8)
+            .Spacing(5)
             .VerticalAlignment(VerticalAlignment.Top)
             .Children(
                 new TextBlock()
@@ -530,19 +530,19 @@ public sealed partial class MainPage : Page
                     .Children(
                         new TextBox()
                             .Grid(column: 0)
-                            .MinHeight(40)
+                            .MinHeight(38)
                             .PlaceholderText("https://www.youtube.com/watch?v=...")
                             .Text(x => x.Binding(() => vm.Link).TwoWay().UpdateSourceTrigger(UpdateSourceTrigger.PropertyChanged))
                             .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
                             .FontSize(14)
-                            .Padding(new Thickness(12, 10, 12, 10))
+                            .Padding(new Thickness(12, 8, 12, 8))
                             .CornerRadius(new CornerRadius(6)),
                         new Button()
                             .Grid(column: 1)
-                            .MinHeight(40) // target size: default tier (a11y #54)
+                            .MinHeight(38) // compact tier; retains a full touch target
                             .Command(x => x.Binding(() => vm.PasteCommand))
                             .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                            .Padding(new Thickness(14, 10, 14, 10))
+                            .Padding(new Thickness(12, 8, 12, 8))
                             .CornerRadius(new CornerRadius(6))
                             .Content(
                                 new StackPanel()
@@ -560,7 +560,7 @@ public sealed partial class MainPage : Page
     private static StackPanel BuildSavePathField(MainViewModel vm)
     {
         return new StackPanel()
-            .Spacing(8)
+            .Spacing(4)
             .VerticalAlignment(VerticalAlignment.Top)
             .Children(
                 new TextBlock()
@@ -568,19 +568,20 @@ public sealed partial class MainPage : Page
                     .FontSize(14)
                     .FontWeight(FontWeights.Medium),
                 new TextBox()
-                    .MinHeight(40)
+                    .MinHeight(38)
                     .PlaceholderText("Standard / Arbetskatalog (Musik)")
                     .Text(x => x.Binding(() => vm.SavePathDisplay))
                     .IsReadOnly(true)
                     .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
                     .FontSize(14)
-                    .Padding(new Thickness(12, 10, 12, 10))
+                    .Padding(new Thickness(12, 8, 12, 8))
                     .CornerRadius(new CornerRadius(6)),
                 // Two equal half-width buttons below the input: "Byt" (pick folder,
                 // disabled while busy) and "Öppna" (always visible + enabled — opening
                 // the save folder is harmless even mid-download; SavePath/MyMusic
                 // fallback inside the VM).
                 new Grid()
+                    .MinHeight(36)
                     .ColumnDefinitions(
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
                         new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }
@@ -590,11 +591,11 @@ public sealed partial class MainPage : Page
                         SharedSettingsUi.WithTip(
                             new Button()
                                 .Grid(column: 0)
-                                .MinHeight(40) // target size: default tier (a11y #54)
+                                .MinHeight(36) // compact tier; retains a full touch target
                                 .HorizontalAlignment(HorizontalAlignment.Stretch)
                                 .Command(x => x.Binding(() => vm.BrowseCommand))
                                 .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                                .Padding(new Thickness(14, 10, 14, 10))
+                                .Padding(new Thickness(12, 8, 12, 8))
                                 .CornerRadius(new CornerRadius(6))
                                 .Content(
                                     new StackPanel()
@@ -610,10 +611,10 @@ public sealed partial class MainPage : Page
                         SharedSettingsUi.WithTip(
                             new Button()
                                 .Grid(column: 1)
-                                .MinHeight(40)
+                                .MinHeight(36)
                                 .HorizontalAlignment(HorizontalAlignment.Stretch)
                                 .Command(x => x.Binding(() => vm.OpenFolderCommand))
-                                .Padding(new Thickness(14, 10, 14, 10))
+                                .Padding(new Thickness(12, 8, 12, 8))
                                 .CornerRadius(new CornerRadius(6))
                                 .Content(
                                     new StackPanel()
@@ -630,27 +631,81 @@ public sealed partial class MainPage : Page
             );
     }
 
-    /// <summary>MP3/MP4 format switch for one-off downloads (ON = MP3, OFF = MP4).</summary>
-    private static StackPanel BuildSimpleFormatToggle(MainViewModel vm)
+    /// <summary>Compact ljud/video choice: a 2-column segmented control where the
+    /// selected option uses the accent surface and the other stays neutral.</summary>
+    private static Grid BuildSimpleFormatToggle(MainViewModel vm)
     {
-        return new StackPanel()
-            .Spacing(8)
+        var accent = ThemeResource.Get<Brush>("VpAccentBrush");
+        var accentBg = ThemeResource.Get<Brush>("VpAccentBgBrush");
+        var accentBorder = ThemeResource.Get<Brush>("VpAccentBorderBrush");
+        var surface = ThemeResource.Get<Brush>("VpSurfaceBrush");
+        var stroke = ThemeResource.Get<Brush>("VpSurfaceStrokeBrush");
+        var secondary = ThemeResource.Get<Brush>("VpTextSecondaryBrush");
+        var textPrimary = ThemeResource.Get<Brush>("TextFillColorPrimaryBrush");
+
+        Button BuildChoice(string label, string glyph, System.Windows.Input.ICommand command)
+        {
+            var btn = new Button()
+                .Height(40)
+                .HorizontalAlignment(HorizontalAlignment.Stretch)
+                .Padding(new Thickness(16, 10, 16, 10))
+                .CornerRadius(new CornerRadius(8))
+                .Background(x => x.Binding(() =>
+                {
+                    var selected = command == vm.ChooseAudioCommand ? vm.IsAudioSelected : vm.IsVideoSelected;
+                    return selected ? accentBg : surface;
+                }))
+                .BorderBrush(x => x.Binding(() =>
+                {
+                    var selected = command == vm.ChooseAudioCommand ? vm.IsAudioSelected : vm.IsVideoSelected;
+                    return selected ? accentBorder : stroke;
+                }))
+                .BorderThickness(new Thickness(2))
+                .Command(command)
+                .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b));
+
+            // Set automation name for accessibility
+            AutomationProperties.SetName(btn, label);
+
+            btn.Content(
+                new StackPanel()
+                    .Orientation(Orientation.Horizontal)
+                    .Spacing(10)
+                    .HorizontalAlignment(HorizontalAlignment.Center)
+                    .VerticalAlignment(VerticalAlignment.Center)
+                    .Children(
+                        new FontIcon().Glyph(glyph).FontSize(18).Foreground(x => x.Binding(() =>
+                        {
+                            var selected = command == vm.ChooseAudioCommand ? vm.IsAudioSelected : vm.IsVideoSelected;
+                            return selected ? accent : secondary;
+                        })),
+                        new TextBlock()
+                            .Text(label)
+                            .FontSize(15)
+                            .FontWeight(FontWeights.SemiBold)
+                            .Foreground(x => x.Binding(() =>
+                            {
+                                var selected = command == vm.ChooseAudioCommand ? vm.IsAudioSelected : vm.IsVideoSelected;
+                                return selected ? textPrimary : secondary;
+                            }))
+                            .VerticalAlignment(VerticalAlignment.Center)
+                    ));
+
+            return btn;
+        }
+
+        return new Grid()
             .VerticalAlignment(VerticalAlignment.Top)
+            .ColumnDefinitions(
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) })
+            .ColumnSpacing(12)
             .Children(
-                new TextBlock()
-                    .Text("Format")
-                    .FontSize(12)
-                    .Foreground(ThemeResource.Get<Brush>("VpTextSecondaryBrush")),
-                new ToggleSwitch()
-                    .Height(32)
-                    .IsOn(x => x.Binding(() => vm.IsAudioSelected).TwoWay())
-                    .IsEnabled(x => x.Binding(() => vm.IsBusy).Convert(b => !b))
-                    .OffContent("MP4 (video)")
-                    .OnContent("MP3 (ljud)")
-            );
+                BuildChoice("Ljud", "\uE7F6", vm.ChooseAudioCommand).Grid(column: 0),
+                BuildChoice("Video", "\uE714", vm.ChooseVideoCommand).Grid(column: 1));
     }
 
-    /// <summary>S4 status/progress slot (fixed 48 px, present in every state): one thin
+    /// <summary>S4 status/progress slot (fixed 44 px, present in every state): one thin
     /// determinate bar (indeterminate until the total is known) + ONE status line +
     /// right-aligned Avbryt. Errors render here as red ellipsized text (assertive live
     /// region); success as green "Nedladdning slutförd"; idle as the hint.</summary>
@@ -750,7 +805,7 @@ public sealed partial class MainPage : Page
             .Children(
                 // Download / retry button (visible when not finished)
                 new Button()
-                    .Height(48)
+                    .Height(44)
                     .HorizontalAlignment(HorizontalAlignment.Stretch)
                     .CornerRadius(new CornerRadius(8))
                     .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))
@@ -803,7 +858,7 @@ public sealed partial class MainPage : Page
                 // Finished state: single stretched accent "Öppna fil" (always present,
                 // disabled when no destination file is known — fixed height invariant).
                 new Button()
-                    .Height(48)
+                    .Height(44)
                     .HorizontalAlignment(HorizontalAlignment.Stretch)
                     .CornerRadius(new CornerRadius(8))
                     .Style(ThemeResource.Get<Style>("VpAccentButtonStyle"))

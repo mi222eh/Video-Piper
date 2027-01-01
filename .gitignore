@@ -13,3 +13,7 @@ __pycache__/
 
 # Local per-machine artifacts (session reports, Remotion movie project)
 .local/
+
+# Node install artifacts for the .local websocket harness scripts
+node_modules/
+package-lock.json

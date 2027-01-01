@@ -95,7 +95,9 @@ public sealed class SearchService : ISearchService
         var ytDlpPath = await ResolveYtDlpAsync();
         var sanitized = query.Replace("\"", "").Trim();
         var searchUrl = $"ytsearch{MaxResults}:{sanitized}";
-        var json = await RunYtDlpAsync(ytDlpPath, $"--flat-playlist -J --no-warnings \"{searchUrl}\"", cancellationToken);
+        var json = await YtDlpRetry.RunAsync(
+            ct => RunYtDlpAsync(ytDlpPath, $"--flat-playlist -J --no-warnings \"{searchUrl}\"", ct),
+            cancellationToken);
 
         // Search results share the playlist entries shape.
         if (YtDlpJson.TryParsePlaylist(json) is not { Entries.Count: > 0 } parsed)
@@ -112,9 +114,11 @@ public sealed class SearchService : ISearchService
     {
         var ytDlpPath = await ResolveYtDlpAsync();
         // Metadata only: no download, no writes, safe to run from the app's tools.
-        return await RunYtDlpAsync(
-            ytDlpPath,
-            $"-J --no-warnings --no-playlist \"https://www.youtube.com/watch?v={videoId}\"",
+        return await YtDlpRetry.RunAsync(
+            ct => RunYtDlpAsync(
+                ytDlpPath,
+                $"-J --no-warnings --no-playlist \"https://www.youtube.com/watch?v={videoId}\"",
+                ct),
             cancellationToken);
     }
 

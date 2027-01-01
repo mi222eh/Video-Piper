@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Avalonia core + desktop platform + Fluent theme -->
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+
+    <!-- DI container -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Shared pure-logic library (Models/Services/Log, RelayCommand) -->
+    <ProjectReference Include="..\VideoPiper.Core\VideoPiper.Core.csproj" />
+    <!-- Shared services (AppUpdateService - Windows-only parts are conditional) -->
+    <Compile Include="..\VideoPiper.Shared\Services\AppUpdateService.cs" Link="Shared\Services\AppUpdateService.cs" />
+  </ItemGroup>
+</Project>

@@ -39,6 +39,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly RelayCommand _stopDownloadCommand;
     private readonly RelayCommand _installYtDlpCommand;
     private readonly RelayCommand _installFfmpegCommand;
+    private readonly RelayCommand _chooseAudioCommand;
+    private readonly RelayCommand _chooseVideoCommand;
 
     private readonly ISystemService _systemService;
     private readonly IDownloadService _downloadService;
@@ -52,6 +54,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public ICommand OpenFileCommand { get; }
     public ICommand InstallYtDlpCommand => _installYtDlpCommand;
     public ICommand InstallFfmpegCommand => _installFfmpegCommand;
+    public ICommand ChooseAudioCommand => _chooseAudioCommand;
+    public ICommand ChooseVideoCommand => _chooseVideoCommand;
     public ICommand ToggleThemeCommand { get; }
 
     public MainViewModel(ISystemService systemService, IDownloadService downloadService, IToolUpdateService toolUpdateService)
@@ -67,6 +71,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OpenFileCommand = new RelayCommand(OpenFile);
         _installYtDlpCommand = new RelayCommand(() => InstallAsync("yt-dlp"), () => !IsBusy && !InstallYtDlpBusy && !InstallFfmpegBusy);
         _installFfmpegCommand = new RelayCommand(() => InstallAsync("ffmpeg"), () => !IsBusy && !InstallYtDlpBusy && !InstallFfmpegBusy);
+        _chooseAudioCommand = new RelayCommand(() => Format = MediaKind.Audio, () => !IsBusy);
+        _chooseVideoCommand = new RelayCommand(() => Format = MediaKind.Video, () => !IsBusy);
         ToggleThemeCommand = new RelayCommand(ToggleThemeAsync);
     }
 
@@ -113,19 +119,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 OnPropertyChanged(nameof(IsAudioSelected));
                 OnPropertyChanged(nameof(IsVideoSelected));
                 OnPropertyChanged(nameof(DownloadButtonText));
+                _chooseAudioCommand.RefreshCanExecute();
+                _chooseVideoCommand.RefreshCanExecute();
             }
         }
     }
 
-    /// <summary>Label for the primary download button, reflecting the chosen format.</summary>
-    public string DownloadButtonText => _format == MediaKind.Audio ? "Ladda ner MP3" : "Ladda ner MP4";
+    /// <summary>Label for the primary download button, using the user-facing output type.</summary>
+    public string DownloadButtonText => _format == MediaKind.Audio ? "Ladda ner ljud" : "Ladda ner video";
 
-    /// <summary>Two-way bound to the format toggle: ON = MP3 (audio), OFF = MP4 (video).</summary>
-    public bool IsAudioSelected
-    {
-        get => _format == MediaKind.Audio;
-        set => Format = value ? MediaKind.Audio : MediaKind.Video;
-    }
+    /// <summary>Selection state for the compact ljud/video segmented choice.</summary>
+    public bool IsAudioSelected => _format == MediaKind.Audio;
 
     public bool IsVideoSelected => _format == MediaKind.Video;
 
@@ -145,6 +149,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 _stopDownloadCommand.RefreshCanExecute();
                 _installYtDlpCommand.RefreshCanExecute();
                 _installFfmpegCommand.RefreshCanExecute();
+                _chooseAudioCommand.RefreshCanExecute();
+                _chooseVideoCommand.RefreshCanExecute();
                 (PasteCommand as RelayCommand)?.RefreshCanExecute();
                 (BrowseCommand as RelayCommand)?.RefreshCanExecute();
             }
