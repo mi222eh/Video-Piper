@@ -2,14 +2,21 @@ using VideoPiper.Services;
 
 namespace VideoPiper.Tests;
 
+// PreferencesService.DirectoryOverrideForTests is process-wide static state. Every test
+// in this class acquires a process-wide test mutex in Setup so no other test class can
+// flip the override (or write the shared preferences.json) while these assertions run.
 [TestClass]
 public class PreferencesWindowSizeTests
 {
+    // Shared by every test in this class (and any other test class that adopts it) to
+    // serialise access to the process-wide PreferencesService.DirectoryOverrideForTests.
+    private static readonly System.Threading.Mutex PrefsTestMutex = new(false, @"Local\VideoPiperPrefsTestsMutex");
     private string _tempDir = string.Empty;
 
     [TestInitialize]
     public void Setup()
     {
+        PrefsTestMutex.WaitOne();
         _tempDir = Path.Combine(Path.GetTempPath(), "VideoPiperPrefsTests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_tempDir);
         PreferencesService.DirectoryOverrideForTests = _tempDir;
@@ -20,6 +27,7 @@ public class PreferencesWindowSizeTests
     {
         PreferencesService.DirectoryOverrideForTests = null;
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
+        PrefsTestMutex.ReleaseMutex();
     }
 
     [TestMethod]

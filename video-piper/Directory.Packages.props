@@ -8,7 +8,24 @@
   <ItemGroup>
     <!-- Matches the version Uno already pulls in; used by the Log facade and the test project. -->
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.10" />
+    <PackageVersion Include="Uno.UI.App.Mcp" Version="2.0.3" />
     <PackageVersion Include="Velopack" Version="1.2.161" />
     <PackageVersion Include="MSTest" Version="3.8.2" />
+    <!-- Avalonia spike packages (11.3.x LTS) -->
+    <PackageVersion Include="Avalonia" Version="11.3.13" />
+    <PackageVersion Include="Avalonia.Desktop" Version="11.3.13" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="11.3.13" />
+    <PackageVersion Include="Avalonia.Fonts.Inter" Version="11.3.13" />
+    <PackageVersion Include="Avalonia.Headless" Version="11.3.13" />
+    <PackageVersion Include="Avalonia.Headless.XUnit" Version="11.3.13" />
+    <!-- LibVLC video playback -->
+    <PackageVersion Include="LibVLCSharp.Avalonia" Version="3.10.2" />
+    <PackageVersion Include="VideoLAN.LibVLC.Windows" Version="3.0.21" />
+    <!-- Test infrastructure -->
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <!-- DI container for Avalonia Simple app -->
+    <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.10" />
   </ItemGroup>
 </Project>

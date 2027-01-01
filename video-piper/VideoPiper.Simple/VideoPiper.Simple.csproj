@@ -11,7 +11,7 @@
     <Company>Video Piper</Company>
     <Product>Video Piper Enkel</Product>
     <AssemblyTitle>Video Piper Enkel</AssemblyTitle>
-    <FileVersion>3.4.4.0</FileVersion>
+    <FileVersion>3.4.5.0</FileVersion>
 
     <OutputType>Exe</OutputType>
     <UnoSingleProject>true</UnoSingleProject>
@@ -25,8 +25,8 @@
     <!-- App Identifier -->
     <ApplicationId>com.videopiper.simple</ApplicationId>
     <!-- Versions -->
-    <ApplicationDisplayVersion>3.4.4</ApplicationDisplayVersion>
-    <ApplicationVersion>13</ApplicationVersion>
+    <ApplicationDisplayVersion>3.4.5</ApplicationDisplayVersion>
+    <ApplicationVersion>14</ApplicationVersion>
     <!-- Package Publisher -->
     <ApplicationPublisher>Video Piper</ApplicationPublisher>
     <!-- Package Description -->
@@ -55,9 +55,37 @@
     <!-- Velopack: per-user installer + auto-update bootstrap (Windows target only;
          the net10.0 Skia target does not need it and vpk only packages win-x64). -->
     <PackageReference Include="Velopack" Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'" />
+    <!-- Uno App MCP: lets an external AI agent drive this app (screenshots, clicks,
+         keyboard, visual tree) through the Uno DevServer. The package's targets file
+         embeds the DevServer processor path (UnoMCPProcessorPath) as assembly metadata
+         in Debug builds, and Uno.UI.App.Mcp.Client auto-registers the MCP handler as
+         soon as the app's RemoteControlClient connects to the DevServer. Version is
+         centrally managed in Directory.Packages.props. See .local/uno-mcp-guide.md. -->
+    <PackageReference Include="Uno.UI.App.Mcp" />
+    <!-- The WinAppSDK target resolves Uno.WinUI.DevServer to a placeholder because the
+         package has no windows-specific lib folder. Reference the net10.0 client library
+         explicitly so RemoteControlClient and Uno.UI.App.Mcp.Client are available at runtime.
+         Private assets keep this development-only wiring out of the published app. -->
+    <PackageReference Include="Uno.WinUI.DevServer" IsImplicitlyDefined="true" PrivateAssets="all" />
     <!-- Shared pure-logic library (Models/Services/Log), same as the advanced app. -->
     <ProjectReference Include="..\VideoPiper.Core\VideoPiper.Core.csproj" />
   </ItemGroup>
+
+  <Target Name="UnoMcpIncludeWindowsRemoteControlClient"
+          BeforeTargets="ResolvePackageAssets;ResolveLockFileAssemblies"
+          Condition="$([MSBuild]::IsOSPlatform('Windows')) And '$(Optimize)' != 'true'">
+    <PropertyGroup>
+      <_UnoRemoteControlClientAssembly>$(NuGetPackageRoot)uno.winui.devserver\6.6.184\lib\net10.0\Uno.UI.RemoteControl.dll</_UnoRemoteControlClientAssembly>
+    </PropertyGroup>
+    <ItemGroup Condition="Exists('$(_UnoRemoteControlClientAssembly)')">
+      <Reference Include="$(_UnoRemoteControlClientAssembly)">
+        <Private>true</Private>
+        <SpecificVersion>false</SpecificVersion>
+      </Reference>
+    </ItemGroup>
+    <Warning Condition="!Exists('$(_UnoRemoteControlClientAssembly)')"
+             Text="Uno MCP: the Uno.RemoteControl client assembly was not found. Install/restore the Uno.WinUI.DevServer package before running the Debug target." />
+  </Target>
 
   <!-- Shared UI/service source folder (theme plumbing, settings cards, converters,
        AppUpdateService, FolderPickerService) — same source set as the advanced app.

@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WinUI-parity: the ported code keeps the WINDOWS guards from the WinUI app so the
+         player/pop-out/clipboard paths stay structurally identical. -->
+    <DefineConstants>$(DefineConstants);WINDOWS</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Avalonia core + desktop platform + Fluent theme -->
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+
+    <!-- Headless testing (used by the test project, but referenced here for AppBuilder access) -->
+    <PackageReference Include="Avalonia.Headless" />
+
+    <!-- DI container (replaces Uno Hosting) -->
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+
+    <!-- LibVLC video playback (Player phase) -->
+    <PackageReference Include="LibVLCSharp.Avalonia" />
+    <PackageReference Include="VideoLAN.LibVLC.Windows" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\VideoPiper.Core\VideoPiper.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Segoe MDL2 Assets: the WinUI app's FontIcon glyphs are Segoe MDL2 code points.
+         Embedded as an Avalonia font asset so the ported UI keeps the exact glyphs. -->
+    <AvaloniaResource Include="Assets\Fonts\segmdl2.ttf" />
+  </ItemGroup>
+</Project>

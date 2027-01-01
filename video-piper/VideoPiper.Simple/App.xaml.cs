@@ -53,6 +53,7 @@ public partial class App : Application
 
         // Initialize the ambient logging factory (no-op in release builds).
         InitializeLogging();
+        InitializeUnoMcp();
 
         // First-chance exception logging: capture unhandled exceptions and unobserved
         // task exceptions so they are visible in the same log pipeline instead of dying silently.
@@ -114,9 +115,8 @@ public partial class App : Application
         // The shared folder picker needs a window handle to parent its dialog to.
         Services.FolderPickerService.GetMainWindow = () => MainWindowInstance;
 #endif
-#if DEBUG
-        MainWindow.UseStudio();
-#endif
+// Debug-only UseStudio() helper is intentionally omitted; the shared
+        // Vp* tokens provide the app's theme styling in Debug and Release.
 
         // MainViewModel (this app) marshals observable updates through the same hook.
         ViewModels.MainViewModel.PostToUi = PostToUiThread;
@@ -148,9 +148,9 @@ public partial class App : Application
         Services.PreferencesService.ThemeChanged += OnThemeChanged;
         SetTheme(Services.PreferencesService.GetTheme() != "light");
 
-        // Remember + restore the window size (shared helper; per-app keys, spec §6:
-        // the simple app defaults to a compact 600x640).
-        Shared.SharedThemeHelper.ConfigureWindowSize(MainWindow, isSimple: true, defaultW: 600, defaultH: 640);
+        // Remember + restore the window size (shared helper; per-app keys). The simple
+        // downloader defaults to the 820x560 compact footprint from the 3.4.5 redesign.
+        Shared.SharedThemeHelper.ConfigureWindowSize(MainWindow, isSimple: true, defaultW: 820, defaultH: 560);
 
         MainWindow.SetWindowIcon();
         // Ensure the current window is active
@@ -208,6 +208,29 @@ public partial class App : Application
 #if HAS_UNO
         global::Uno.UI.Adapter.Microsoft.Extensions.Logging.LoggingAdapter.Initialize();
 #endif
+#endif
+    }
+
+    /// <summary>
+    /// Starts Uno's RemoteControl client in Debug builds. The WinAppSDK generator does not
+    /// emit the usual RemoteControl initializer, so the app initializes it explicitly. The
+    /// Uno.UI.App.Mcp.Client module registers its MCP handler through this client; the
+    /// DevServer host supplies the MCP endpoint and tools.
+    /// </summary>
+    private static void InitializeUnoMcp()
+    {
+#if DEBUG
+        try
+        {
+            // RemoteControlClient reads UNO_DEV_SERVER_HOST and UNO_DEV_SERVER_PORT from
+            // the environment. Keep this out of Release builds and published installs.
+            global::Uno.UI.RemoteControl.RemoteControlClient.Initialize(typeof(App));
+        }
+        catch (Exception ex)
+        {
+            // MCP is a development aid only; never prevent the application from starting.
+            Log.For(typeof(App)).LogWarning(ex, "Uno MCP RemoteControl initialization failed.");
+        }
 #endif
     }
 }

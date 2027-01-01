@@ -122,9 +122,8 @@ public partial class App : Application
         // The shared folder picker needs a window handle to parent its dialog to.
         Services.FolderPickerService.GetMainWindow = () => MainWindowInstance;
 #endif
-#if DEBUG
-        MainWindow.UseStudio();
-#endif
+// Debug-only UseStudio() helper is intentionally omitted; the shared
+        // Vp* tokens provide the app's theme styling in Debug and Release.
 
 
         // Do not repeat app initialization when the Window already has content,

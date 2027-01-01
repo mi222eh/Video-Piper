@@ -1,0 +1,32 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Accent -->
+    <SolidColorBrush x:Key="VpAccentBrush" Color="#5CC8FF" />
+    <SolidColorBrush x:Key="VpAccentHoverBrush" Color="#8AD4FF" />
+    <SolidColorBrush x:Key="VpAccentBgBrush" Color="#5CC8FF" Opacity="0.13" />
+    <SolidColorBrush x:Key="VpAccentBorderBrush" Color="#5CC8FF" Opacity="0.4" />
+    <SolidColorBrush x:Key="VpAccentFgBrush" Color="#0B0D12" />
+
+    <!-- Background / Surface -->
+    <SolidColorBrush x:Key="VpBgBrush" Color="#0B0D12" />
+    <SolidColorBrush x:Key="VpSurfaceBrush" Color="#14171F" />
+    <SolidColorBrush x:Key="VpSurfaceAltBrush" Color="#1B1F2A" />
+    <SolidColorBrush x:Key="VpSurfaceStrokeBrush" Color="#FFFFFF" Opacity="0.14" />
+
+    <!-- Text -->
+    <SolidColorBrush x:Key="VpTextBrush" Color="#F2F4F8" />
+    <SolidColorBrush x:Key="VpTextSecondaryBrush" Color="#9AA3B2" />
+
+    <!-- State colors -->
+    <SolidColorBrush x:Key="VpSuccessBrush" Color="#22C55E" />
+    <SolidColorBrush x:Key="VpWarningBrush" Color="#EAB308" />
+    <SolidColorBrush x:Key="VpErrorBrush" Color="#FCA5A5" />
+    <SolidColorBrush x:Key="VpSuccessBgBrush" Color="#22C55E" Opacity="0.13" />
+    <SolidColorBrush x:Key="VpSuccessBorderBrush" Color="#22C55E" Opacity="0.4" />
+    <SolidColorBrush x:Key="VpWarningBgBrush" Color="#EAB308" Opacity="0.13" />
+    <SolidColorBrush x:Key="VpWarningBorderBrush" Color="#EAB308" Opacity="0.4" />
+    <SolidColorBrush x:Key="VpErrorBgBrush" Color="#FCA5A5" Opacity="0.13" />
+    <SolidColorBrush x:Key="VpErrorBorderBrush" Color="#FCA5A5" Opacity="0.4" />
+
+</ResourceDictionary>
