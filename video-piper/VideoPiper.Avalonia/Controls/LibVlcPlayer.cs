@@ -18,8 +18,8 @@ namespace VideoPiper.Avalonia.Controls;
 /// </summary>
 public class LibVlcPlayer : Grid, IDisposable
 {
-    private readonly LibVLC _libVlc;
-    private readonly MediaPlayer _mediaPlayer;
+    private readonly LibVLC? _libVlc;
+    private readonly MediaPlayer? _mediaPlayer;
     private readonly VideoView _videoView;
 
     // UI elements
@@ -40,9 +40,6 @@ public class LibVlcPlayer : Grid, IDisposable
 
     public LibVlcPlayer()
     {
-        _libVlc = new LibVLC();
-        _mediaPlayer = new MediaPlayer(_libVlc);
-
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Star });    // Video area
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });    // Transport bar
 
@@ -52,7 +49,19 @@ public class LibVlcPlayer : Grid, IDisposable
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
         };
-        _videoView.MediaPlayer = _mediaPlayer;
+        try
+        {
+            _libVlc = new LibVLC();
+            _mediaPlayer = new MediaPlayer(_libVlc);
+            _videoView.MediaPlayer = _mediaPlayer;
+        }
+        catch (Exception)
+        {
+            // Headless sessions or machines without the native libVLC DLL:
+            // keep the control inert instead of throwing at construction.
+            _libVlc = null;
+            _mediaPlayer = null;
+        }
         // VideoView (NativeControlHost) has no Background of its own — wrap it.
         var videoSurface = new Border
         {
@@ -199,20 +208,20 @@ public class LibVlcPlayer : Grid, IDisposable
         Grid.SetRow(transportBar, 1);
 
         // ── Wire up MediaPlayer events ────────────────────────────────
-        _mediaPlayer.Playing += (_, _) => Dispatcher.UIThread.Post(() =>
+        _mediaPlayer?.Playing += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             _isPlaying = true;
             UpdatePlayPauseGlyph();
             _stopButton.IsVisible = true;
         });
 
-        _mediaPlayer.Paused += (_, _) => Dispatcher.UIThread.Post(() =>
+        _mediaPlayer?.Paused += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             _isPlaying = false;
             UpdatePlayPauseGlyph();
         });
 
-        _mediaPlayer.Stopped += (_, _) => Dispatcher.UIThread.Post(() =>
+        _mediaPlayer?.Stopped += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             _isPlaying = false;
             _isMediaLoaded = false;
@@ -223,7 +232,7 @@ public class LibVlcPlayer : Grid, IDisposable
             _seekDurationText.Text = "--:--";
         });
 
-        _mediaPlayer.EndReached += (_, _) => Dispatcher.UIThread.Post(() =>
+        _mediaPlayer?.EndReached += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             _isPlaying = false;
             _isMediaLoaded = false;
@@ -232,13 +241,13 @@ public class LibVlcPlayer : Grid, IDisposable
             _seekSlider.Value = 0;
         });
 
-        _mediaPlayer.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
+        _mediaPlayer?.EncounteredError += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             ShowStatus("Fel: kunde inte spela upp media");
         });
 
-        _mediaPlayer.LengthChanged += (_, _) => Dispatcher.UIThread.Post(UpdateDuration);
-        _mediaPlayer.PositionChanged += (_, _) => Dispatcher.UIThread.Post(UpdateSeekPosition);
+        _mediaPlayer?.LengthChanged += (_, _) => Dispatcher.UIThread.Post(UpdateDuration);
+        _mediaPlayer?.PositionChanged += (_, _) => Dispatcher.UIThread.Post(UpdateSeekPosition);
 
         // Initial state
         UpdatePlayPauseGlyph();
@@ -247,6 +256,12 @@ public class LibVlcPlayer : Grid, IDisposable
     /// <summary>Load a media source (file path or URL) and optionally auto-play.</summary>
     public void Load(string source, bool autoPlay = false)
     {
+        if (_mediaPlayer is null)
+        {
+            ShowStatus("Video (LibVLC) ej tillgängligt");
+            return;
+        }
+
         if (string.IsNullOrEmpty(source))
         {
             Stop();
@@ -255,14 +270,14 @@ public class LibVlcPlayer : Grid, IDisposable
 
         try
         {
-            _mediaPlayer.Stop();
+            _mediaPlayer!.Stop();
 
             var uri = source.StartsWith("http", StringComparison.OrdinalIgnoreCase)
                 ? new Uri(source)
                 : new Uri(source);
 
             var media = new Media(_libVlc, uri);
-            _mediaPlayer.Media = media;
+            _mediaPlayer!.Media = media;
             _currentSource = source;
             _isMediaLoaded = true;
             HideStatus();
@@ -282,20 +297,20 @@ public class LibVlcPlayer : Grid, IDisposable
     public void Play()
     {
         if (_isMediaLoaded)
-            _mediaPlayer.Play();
+            _mediaPlayer?.Play();
     }
 
     /// <summary>Pause playback.</summary>
     public void Pause()
     {
         if (_isMediaLoaded && _isPlaying)
-            _mediaPlayer.Pause();
+            _mediaPlayer?.Pause();
     }
 
     /// <summary>Stop playback and reset.</summary>
     public void Stop()
     {
-        _mediaPlayer.Stop();
+        _mediaPlayer?.Stop();
         _currentSource = null;
         _isMediaLoaded = false;
     }
@@ -304,7 +319,7 @@ public class LibVlcPlayer : Grid, IDisposable
     public void SetVolume(int volume)
     {
         _volumeSlider.Value = Math.Clamp(volume, 0, 100);
-        _mediaPlayer.Volume = (int)_volumeSlider.Value;
+        _mediaPlayer?.Volume = (int)_volumeSlider.Value;
     }
 
     /// <summary>Whether the player is currently playing.</summary>
@@ -329,9 +344,9 @@ public class LibVlcPlayer : Grid, IDisposable
     private void OnSeekReleased(object? sender, PointerReleasedEventArgs e)
     {
         _sliderDragged = false;
-        if (_isMediaLoaded && _mediaPlayer.Length > 0)
+        if (_isMediaLoaded && _mediaPlayer is { Length: > 0 })
         {
-            _mediaPlayer.Time = (long)(_seekSlider.Value / 100.0 * _mediaPlayer.Length);
+            _mediaPlayer!.Time = (long)(_seekSlider.Value / 100.0 * _mediaPlayer.Length);
         }
     }
 
@@ -348,7 +363,7 @@ public class LibVlcPlayer : Grid, IDisposable
 
     private void UpdateDuration()
     {
-        if (_mediaPlayer.Length > 0)
+        if (_mediaPlayer is { Length: > 0 })
         {
             _seekSlider.Maximum = 100;
             _seekDurationText.Text = FormatTime(_mediaPlayer.Length);
@@ -357,7 +372,7 @@ public class LibVlcPlayer : Grid, IDisposable
 
     private void UpdateSeekPosition()
     {
-        if (_isMediaLoaded && _mediaPlayer.Length > 0 && !_sliderDragged)
+        if (_isMediaLoaded && _mediaPlayer is { Length: > 0 } && !_sliderDragged)
         {
             var pct = _mediaPlayer.Position * 100.0;
             _seekSlider.Value = pct;
@@ -386,7 +401,7 @@ public class LibVlcPlayer : Grid, IDisposable
 
     public void Dispose()
     {
-        _mediaPlayer.Dispose();
-        _libVlc.Dispose();
+        _mediaPlayer?.Dispose();
+        _libVlc?.Dispose();
     }
 }

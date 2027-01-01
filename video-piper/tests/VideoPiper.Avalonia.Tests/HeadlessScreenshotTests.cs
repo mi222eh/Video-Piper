@@ -97,6 +97,8 @@ public class HeadlessScreenshotTests
     [AvaloniaFact]
     public void WindowContent_RendersVisibleElements()
     {
+        // MainWindow skips tool downloads and library IO in headless sessions.
+        Environment.SetEnvironmentVariable("VP_AVALONIA_HEADLESS", "1");
         var window = new MainWindow();
         window.Show();
 
@@ -104,6 +106,16 @@ public class HeadlessScreenshotTests
         {
             Dispatcher.UIThread.RunJobs();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        }
+
+        // Visual proof of the ported library UI: capture and save the whole window.
+        var frame = window.CaptureRenderedFrame();
+        if (frame is not null)
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".local", "avalonia-library-screenshot.png");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            frame.Save(path);
+            _output.WriteLine($"Library screenshot saved: {path}");
         }
 
         // Verify the window has content
